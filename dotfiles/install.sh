@@ -63,13 +63,13 @@ declare -rA CHEZMOI_CHECKSUMS=(
 #   3. Update each entry in MISE_CHECKSUMS with the matching sha256 from the
 #      release's SHASUMS256.txt. Note the platform keys use mise's naming
 #      (linux-x64, macos-arm64, ...), not chezmoi's.
-readonly MISE_VERSION="2026.11.9"
+readonly MISE_VERSION="2026.11.12"
 
 declare -rA MISE_CHECKSUMS=(
-    [linux-x64]="23ba592fcbc61f057e2b82c1eafd085832712ba0c759b714ca16cd06babca378"  # pragma: allowlist secret
-    [linux-arm64]="cf2900bfb4279f8d8f8a19d5c27bf1bde826b3e742182f3f67511c588498c786"  # pragma: allowlist secret
-    [macos-x64]="21288d7a2d82066f1a2ce83c48b7b4b57753edd739b6309e578aafce0edc8a03"  # pragma: allowlist secret
-    [macos-arm64]="e4509f159e0492e89065edcf52f2918e2751e3574620586058468ba0563aed59"  # pragma: allowlist secret
+    [linux-x64]="4b029e19afc575875a4962dfe5d5e31cc93ab0317242768d0234adec219d3e14"  # pragma: allowlist secret
+    [linux-arm64]="9a125763f8445ea28d2da0e943fe5ad7d81b397d78f173cc07c1cc18ee2bee47"  # pragma: allowlist secret
+    [macos-x64]="19c0e3dff9eddaab7a3519e9556be35580ade53b2bffb550f307343cb6b678ef"  # pragma: allowlist secret
+    [macos-arm64]="f7bd19aa4e6b7a58d7296f98e2c6af68b2e2643dfd608b0bc46c2b5fdbc8749b"  # pragma: allowlist secret
 )
 
 # Minimal set of tools installed by --tools (or --tools=minimal): the
