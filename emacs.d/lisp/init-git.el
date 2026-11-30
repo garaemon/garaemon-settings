@@ -59,6 +59,8 @@
 
   ;; Apply hook removal when magit status is opened
   (add-hook 'magit-status-mode-hook 'my-remove-magit-hooks-for-tramp)
+  ;; Add worktrees
+  (add-hook 'magit-status-sections-hook #'magit-insert-worktrees t)
   ;; Rewrite magit-branch-read-args to automatically insert YYYY.MM.DD- as prefix
   ;; of new branch names.
   (defun magit-branch-read-args (prompt &optional default-start)
@@ -219,15 +221,15 @@ Only truncate the title line to `git-commit-summary-max-length'."
 Invokes CALLBACK with the generated message when done."
     (let ((diff (magit-git-output "diff" "--cached")))
       (gptel-magit--request diff
-                            :system gptel-magit-commit-prompt
-                            :context nil
-                            :callback (lambda (response info)
-                                        (if (not (stringp response))
-                                            (let ((status (plist-get info :status)))
-                                              (message "gptel-magit: Failed to generate commit message. \
+        :system gptel-magit-commit-prompt
+        :context nil
+        :callback (lambda (response info)
+                    (if (not (stringp response))
+                        (let ((status (plist-get info :status)))
+                          (message "gptel-magit: Failed to generate commit message. \
 Is Ollama running? (ollama serve) Status: %s" status))
-                                          (let ((msg (gptel-magit--format-commit-message response)))
-                                            (funcall callback msg)))))))
+                      (let ((msg (gptel-magit--format-commit-message response)))
+                        (funcall callback msg)))))))
   :hook (magit-mode . gptel-magit-install))
 
 (use-package forge
