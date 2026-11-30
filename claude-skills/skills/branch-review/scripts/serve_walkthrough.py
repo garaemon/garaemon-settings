@@ -1,0 +1,495 @@
+#!/usr/bin/env python3
+"""Serve WALKTHROUGH.html and carry the reader's messages to Claude and back.
+
+The page that render_walkthrough.py writes is static. Served by this script,
+it also lets the reader type: a question about a line or a step, or review
+comments on lines. The pr-walkthrough skill runs three subcommands:
+
+    serve_walkthrough.py serve DIR --open
+        Serve DIR/WALKTHROUGH.html on 127.0.0.1 and open it in the browser.
+        Runs until the page has been closed for a while, so start it in the
+        background.
+
+    serve_walkthrough.py wait DIR
+        Block until the reader sends something, then print it as JSON and
+        exit. Prints {"status": "closed"} once the server is gone.
+
+    serve_walkthrough.py reply DIR --id m3 --file reply.md
+        Attach a markdown reply to message m3. The page shows it within a few
+        seconds.
+
+A question is delivered as soon as it is sent. Review comments are held until
+the reader clicks "Finish review", then delivered together.
+
+`wait` prints one of:
+
+    {"status": "messages", "review_finished": false, "messages": [
+        {"id": "m3", "kind": "question", "text": "...", "path": "src/a.py",
+         "line": 47, "step": 2, "point": "a"}]}
+    {"status": "closed"}
+
+"path", "line", "step" and "point" say what the reader had selected, and are
+null when nothing was; "point" is the id of an approach point. A comment on
+a deleted line carries "old_line" (its number at the base) instead of "line".
+"review_finished" is true when the batch ends a review round; it can be true
+with no messages, which means the reader approved the change.
+
+Everything is kept as files in DIR, so the three subcommands share no process:
+messages.jsonl (written by serve), replies/ (written by reply), delivered.json
+(written by wait) and server.json (present while serve runs).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+import webbrowser
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from render_review import render_markdown_subset
+from render_walkthrough import HTML_REPORT_NAME
+
+MESSAGE_LOG_NAME = "messages.jsonl"
+REPLY_DIRECTORY_NAME = "replies"
+DELIVERED_NAME = "delivered.json"
+SERVER_INFO_NAME = "server.json"
+
+QUESTION_KIND = "question"
+COMMENT_KIND = "comment"
+FINISH_KIND = "finish"
+# A retract record withdraws a comment the reader has not sent yet; its text
+# holds the id of that comment.
+RETRACT_KIND = "retract"
+POSTABLE_KINDS = (QUESTION_KIND, COMMENT_KIND)
+
+LOOPBACK_ADDRESS = "127.0.0.1"
+MAX_REQUEST_BYTES = 64 * 1024
+
+# The open page polls every few seconds, so silence means the tab is gone.
+# Browsers slow the timers of a background tab to about one per minute, hence
+# a limit well above that.
+DEFAULT_IDLE_TIMEOUT_SECONDS = 30 * 60
+SERVE_TICK_SECONDS = 1.0
+WAIT_POLL_SECONDS = 0.5
+
+
+@dataclass(frozen=True)
+class Message:
+    """One thing the reader sent from the page.
+
+    kind is "question", "comment" or "finish". path, line, step and point
+    describe what the reader had selected; line is a line number at the head
+    revision, and point is the id of an approach point. old_line is set
+    instead of line when the reader selected a line the range deleted, and
+    numbers that line at the base revision.
+    """
+
+    id: str
+    kind: str
+    text: str
+    path: str | None
+    line: int | None
+    step: int | None
+    created_at: str
+    point: str | None = None
+    old_line: int | None = None
+
+
+@dataclass(frozen=True)
+class Deliverable:
+    """What `wait` should hand to Claude now.
+
+    consumed_ids also names the finish markers behind the batch, which are
+    delivered through review_finished and not as messages.
+    """
+
+    messages: tuple[Message, ...]
+    review_finished: bool
+    consumed_ids: tuple[str, ...]
+
+
+def read_messages(directory: Path) -> list[Message]:
+    """Return every message sent so far, oldest first."""
+    log_path = directory / MESSAGE_LOG_NAME
+    if not log_path.exists():
+        return []
+    rows = log_path.read_text(encoding="utf-8").splitlines()
+    return [Message(**json.loads(row)) for row in rows if row.strip()]
+
+
+def append_message(
+    directory: Path,
+    kind: str,
+    text: str,
+    path: str | None = None,
+    line: int | None = None,
+    step: int | None = None,
+    point: str | None = None,
+    old_line: int | None = None,
+) -> Message:
+    """Store a message and return it with the id it was given.
+
+    Only the serving process may call this: ids come from the message count,
+    which two writers would both read as the same number.
+    """
+    message = Message(
+        id=f"m{len(read_messages(directory)) + 1}",
+        kind=kind,
+        text=text,
+        path=path,
+        line=line,
+        step=step,
+        created_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        point=point,
+        old_line=old_line,
+    )
+    with (directory / MESSAGE_LOG_NAME).open("a", encoding="utf-8") as log_file:
+        log_file.write(json.dumps(asdict(message), ensure_ascii=False) + "\n")
+    return message
+
+
+def read_delivered_ids(directory: Path) -> set[str]:
+    """Return the ids `wait` has already handed over."""
+    delivered_path = directory / DELIVERED_NAME
+    if not delivered_path.exists():
+        return set()
+    return set(json.loads(delivered_path.read_text(encoding="utf-8")))
+
+
+def list_retracted_ids(messages: Sequence[Message]) -> set[str]:
+    """Return the ids of the comments the reader withdrew before sending them."""
+    return {message.text for message in messages if message.kind == RETRACT_KIND}
+
+
+def list_finished_ids(messages: Sequence[Message]) -> set[str]:
+    """Return the ids of the comments that a later "Finish review" released."""
+    finished: set[str] = set()
+    open_comment_ids: list[str] = []
+    retracted = list_retracted_ids(messages)
+    for message in messages:
+        if message.kind == COMMENT_KIND and message.id not in retracted:
+            open_comment_ids.append(message.id)
+        elif message.kind == FINISH_KIND:
+            finished.update(open_comment_ids)
+            open_comment_ids.clear()
+    return finished
+
+
+def select_deliverable(directory: Path) -> Deliverable:
+    """Return the messages that are ready for Claude and not yet delivered."""
+    messages = read_messages(directory)
+    delivered_ids = read_delivered_ids(directory)
+    finished_ids = list_finished_ids(messages)
+    ready = tuple(
+        message
+        for message in messages
+        if message.id not in delivered_ids
+        and (message.kind == QUESTION_KIND or message.id in finished_ids)
+    )
+    new_finish_ids = tuple(
+        message.id
+        for message in messages
+        if message.kind == FINISH_KIND and message.id not in delivered_ids
+    )
+    return Deliverable(
+        messages=ready,
+        review_finished=bool(new_finish_ids),
+        consumed_ids=(*(message.id for message in ready), *new_finish_ids),
+    )
+
+
+def mark_delivered(directory: Path, deliverable: Deliverable) -> None:
+    """Record a batch as handed over, so the next `wait` skips it."""
+    delivered_ids = read_delivered_ids(directory) | set(deliverable.consumed_ids)
+    (directory / DELIVERED_NAME).write_text(json.dumps(sorted(delivered_ids)), encoding="utf-8")
+
+
+def build_reply_path(directory: Path, message_id: str) -> Path:
+    """Return where the reply to one message is stored."""
+    return directory / REPLY_DIRECTORY_NAME / f"{message_id}.md"
+
+
+def retract_comment(directory: Path, message_id: str) -> Message:
+    """Withdraw a comment that no finished review has sent; return the retract record.
+
+    Raises ValueError for an id that names no comment, or a comment already sent.
+    """
+    messages = read_messages(directory)
+    target = next((message for message in messages if message.id == message_id), None)
+    if target is None or target.kind != COMMENT_KIND or message_id in list_retracted_ids(messages):
+        raise ValueError(f"{message_id!r} names no pending comment")
+    if message_id in list_finished_ids(messages):
+        raise ValueError(f"comment {message_id!r} was already sent to Claude")
+    return append_message(directory, kind=RETRACT_KIND, text=message_id)
+
+
+def write_reply(directory: Path, message_id: str, text: str) -> None:
+    """Store the markdown reply to a message; raise ValueError for an unknown id."""
+    known_ids = {message.id for message in read_messages(directory) if message.kind in POSTABLE_KINDS}
+    if message_id not in known_ids:
+        raise ValueError(f"no question or comment has the id {message_id!r}")
+    reply_path = build_reply_path(directory, message_id)
+    reply_path.parent.mkdir(exist_ok=True)
+    reply_path.write_text(text, encoding="utf-8")
+
+
+def build_thread(directory: Path) -> dict[str, Any]:
+    """Return what the page shows: each message, its reply as HTML, and its state.
+
+    "pending" marks a comment whose review round the reader has not finished.
+    "page_version" changes whenever the page is rendered again, so an open
+    page can tell that it is stale.
+    """
+    messages = read_messages(directory)
+    finished_ids = list_finished_ids(messages)
+    retracted = list_retracted_ids(messages)
+    entries: list[dict[str, Any]] = []
+    for message in messages:
+        if message.kind not in POSTABLE_KINDS or message.id in retracted:
+            continue
+        reply_path = build_reply_path(directory, message.id)
+        reply_html = (
+            render_markdown_subset(reply_path.read_text(encoding="utf-8"))
+            if reply_path.exists()
+            else None
+        )
+        pending = message.kind == COMMENT_KIND and message.id not in finished_ids
+        entries.append({**asdict(message), "reply_html": reply_html, "pending": pending})
+    page_path = directory / HTML_REPORT_NAME
+    page_version = str(page_path.stat().st_mtime_ns) if page_path.exists() else ""
+    return {"messages": entries, "page_version": page_version}
+
+
+def parse_posted_message(payload: Any) -> dict[str, Any]:
+    """Return the fields of a posted message; raise ValueError when one is malformed."""
+    if not isinstance(payload, dict):
+        raise ValueError("the body must be a JSON object")
+    kind, text = payload.get("kind"), payload.get("text")
+    if kind not in POSTABLE_KINDS:
+        raise ValueError(f'"kind" must be one of {", ".join(POSTABLE_KINDS)}')
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError('"text" must be a non-empty string')
+    for key in ("path", "point"):
+        value = payload.get(key)
+        if value is not None and not isinstance(value, str):
+            raise ValueError(f'"{key}" must be a string')
+    for key in ("line", "step", "old_line"):
+        value = payload.get(key)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+            raise ValueError(f'"{key}" must be an integer')
+    return {
+        "kind": kind,
+        "text": text.strip(),
+        "path": payload.get("path"),
+        "line": payload.get("line"),
+        "step": payload.get("step"),
+        "point": payload.get("point"),
+        "old_line": payload.get("old_line"),
+    }
+
+
+class WalkthroughRequestHandler(BaseHTTPRequestHandler):
+    """Serve the page and its message endpoints for one walkthrough directory."""
+
+    directory: Path
+
+    def log_message(self, format: str, *args: Any) -> None:
+        """Stay silent: the page polls every few seconds."""
+
+    def send_body(self, status: HTTPStatus, body: bytes, content_type: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_json(self, status: HTTPStatus, payload: Any) -> None:
+        self.send_body(status, json.dumps(payload).encode("utf-8"), "application/json")
+
+    def list_own_hosts(self) -> tuple[str, ...]:
+        port = self.server.server_address[1]
+        return (f"{LOOPBACK_ADDRESS}:{port}", f"localhost:{port}")
+
+    def is_own_host(self) -> bool:
+        """Return whether the request names this server, not a rebound DNS name."""
+        return self.headers.get("Host") in self.list_own_hosts()
+
+    def is_own_origin(self) -> bool:
+        """Return whether a browser sent the request from this server's own page."""
+        origin = self.headers.get("Origin")
+        return origin is None or origin in tuple(f"http://{host}" for host in self.list_own_hosts())
+
+    def read_route(self) -> str:
+        """Return the request path without its query string."""
+        return urlsplit(self.path).path
+
+    def do_GET(self) -> None:
+        self.server.note_request()  # type: ignore[attr-defined]
+        if not self.is_own_host():
+            self.send_json(HTTPStatus.FORBIDDEN, {"error": "unexpected Host header"})
+        elif self.read_route() in ("/", f"/{HTML_REPORT_NAME}"):
+            page = (self.directory / HTML_REPORT_NAME).read_bytes()
+            self.send_body(HTTPStatus.OK, page, "text/html; charset=utf-8")
+        elif self.read_route() == "/favicon.ico":
+            # The page declares an empty inline icon; this answers browsers that ask anyway.
+            self.send_body(HTTPStatus.NO_CONTENT, b"", "image/x-icon")
+        elif self.read_route() == "/thread":
+            self.send_json(HTTPStatus.OK, build_thread(self.directory))
+        else:
+            self.send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+    def read_json_body(self) -> Any:
+        """Return the request body as JSON; raise ValueError when it is not."""
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_REQUEST_BYTES:
+            raise ValueError("the body is too large")
+        try:
+            return json.loads(self.rfile.read(length).decode("utf-8") or "null")
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ValueError(f"the body is not JSON: {error}") from error
+
+    def do_POST(self) -> None:
+        self.server.note_request()  # type: ignore[attr-defined]
+        if not self.is_own_host() or not self.is_own_origin():
+            self.send_json(HTTPStatus.FORBIDDEN, {"error": "request from another origin"})
+            return
+        # A cross-origin page can post text/plain without a preflight; requiring
+        # JSON makes the browser ask first, and this server never says yes.
+        if self.headers.get_content_type() != "application/json":
+            self.send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "send application/json"})
+            return
+        try:
+            payload = self.read_json_body()
+            if self.read_route() == "/messages":
+                message = append_message(self.directory, **parse_posted_message(payload))
+            elif self.read_route() == "/finish":
+                message = append_message(self.directory, kind=FINISH_KIND, text="")
+            elif self.read_route() == "/retract":
+                target = payload.get("id") if isinstance(payload, dict) else None
+                if not isinstance(target, str):
+                    raise ValueError('"id" must name a comment')
+                message = retract_comment(self.directory, target)
+            else:
+                self.send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+                return
+        except ValueError as error:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+            return
+        self.send_json(HTTPStatus.OK, {"id": message.id})
+
+
+class WalkthroughServer(HTTPServer):
+    """An HTTP server that remembers when the page last called."""
+
+    last_request_time: float = 0.0
+
+    def note_request(self) -> None:
+        self.last_request_time = time.monotonic()
+
+
+def create_server(directory: Path, port: int) -> WalkthroughServer:
+    """Return a server for the directory, bound to the loopback address only.
+
+    port 0 lets the operating system pick a free one.
+    """
+    # The handler class is the only place HTTPServer lets per-server state live.
+    handler = type("BoundHandler", (WalkthroughRequestHandler,), {"directory": directory})
+    server = WalkthroughServer((LOOPBACK_ADDRESS, port), handler)
+    server.note_request()
+    return server
+
+
+def serve(directory: Path, port: int, idle_timeout: float, open_browser: bool) -> int:
+    """Serve the page until it has been closed for idle_timeout seconds."""
+    if not (directory / HTML_REPORT_NAME).is_file():
+        raise ValueError(f"{directory / HTML_REPORT_NAME} does not exist; render it first")
+    server = create_server(directory, port)
+    url = f"http://{LOOPBACK_ADDRESS}:{server.server_address[1]}/"
+    info_path = directory / SERVER_INFO_NAME
+    info_path.write_text(json.dumps({"url": url, "pid": os.getpid()}), encoding="utf-8")
+    print(f"serving {url}", flush=True)
+    if open_browser and not webbrowser.open(url):
+        print(f"NOTE: no browser could be started; open {url} by hand", flush=True)
+    server.timeout = SERVE_TICK_SECONDS
+    try:
+        while time.monotonic() - server.last_request_time < idle_timeout:
+            server.handle_request()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        info_path.unlink()
+    print("the page has been closed; stopped serving")
+    return 0
+
+
+def wait_for_messages(
+    directory: Path, sleep: Callable[[float], None] = time.sleep
+) -> dict[str, Any]:
+    """Block until the reader sends something or the server stops; return the `wait` output."""
+    while True:
+        deliverable = select_deliverable(directory)
+        if deliverable.consumed_ids:
+            mark_delivered(directory, deliverable)
+            return {
+                "status": "messages",
+                "review_finished": deliverable.review_finished,
+                "messages": [asdict(message) for message in deliverable.messages],
+            }
+        if not (directory / SERVER_INFO_NAME).exists():
+            return {"status": "closed"}
+        sleep(WAIT_POLL_SECONDS)
+
+
+def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    """Parse the command line."""
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    serve_parser = subparsers.add_parser("serve", help="serve the page")
+    serve_parser.add_argument("directory", help=f"directory holding {HTML_REPORT_NAME}")
+    serve_parser.add_argument("--port", type=int, default=0, help="port (default: any free one)")
+    serve_parser.add_argument(
+        "--idle-timeout", type=float, default=DEFAULT_IDLE_TIMEOUT_SECONDS,
+        help="seconds without a request before stopping (default: %(default)s)",
+    )
+    serve_parser.add_argument("--open", action="store_true", help="open the page in the browser")
+    wait_parser = subparsers.add_parser("wait", help="block until the reader sends something")
+    wait_parser.add_argument("directory", help="directory the page is served from")
+    reply_parser = subparsers.add_parser("reply", help="reply to a question or comment")
+    reply_parser.add_argument("directory", help="directory the page is served from")
+    reply_parser.add_argument("--id", required=True, help="id of the message, as wait printed it")
+    reply_parser.add_argument("--file", required=True, help="markdown file holding the reply")
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parse_args(argv)
+    directory = Path(args.directory)
+    try:
+        if args.command == "serve":
+            return serve(directory, args.port, args.idle_timeout, args.open)
+        if args.command == "wait":
+            print(json.dumps(wait_for_messages(directory), ensure_ascii=False, indent=2))
+            return 0
+        write_reply(directory, args.id, Path(args.file).read_text(encoding="utf-8"))
+        print(f"replied to {args.id}")
+    except (ValueError, OSError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
