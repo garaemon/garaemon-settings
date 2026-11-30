@@ -1,0 +1,1963 @@
+<!-- scripts/render_walkthrough.py fills this file through string.Template.
+     Placeholders: title, lang_attribute, size, short_base, short_head,
+     meta_rows, summary, motivation, motivation_figures, diagram, idea_rows,
+     browse_link, coverage_summary, detail_contexts, step_sections,
+     chain_steps, chain_points, file_sections, skipped_group, note_store,
+     generated_at. A literal dollar sign anywhere in this file aborts every
+     render, so write "USD" or "dollar" instead. -->
+<!doctype html>
+<html${lang_attribute}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>${title}</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --surface-2: #eef0f3;
+  --border: #dde1e7;
+  --border-strong: #b6bdc8;
+  --text: #16191f;
+  --text-2: #5b626e;
+  --text-3: #8a919c;
+  --focus: #1d5fd1;
+  --on-tone: #ffffff;
+  --shadow: rgba(16, 22, 32, 0.18);
+  --scrim: rgba(16, 22, 32, 0.45);
+  --add-bg: #e6f4ea;
+  --add-fg: #1a7f37;
+  --delete-bg: #fbe9e9;
+  --delete-fg: #c62828;
+  --note-bg: #fff7d6;
+  --note-line: #c99a00;
+  --point-1: #2b62c9;
+  --point-2: #b35900;
+  --point-3: #0d7d6e;
+  --point-4: #b03a7a;
+  --point-5: #6a4fc4;
+  --point-6: #7a6a00;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #0f1115;
+    --surface: #171a1f;
+    --surface-2: #20242b;
+    --border: #2c323b;
+    --border-strong: #4a5363;
+    --text: #e7e9ed;
+    --text-2: #a3aab5;
+    --text-3: #6f7783;
+    --focus: #7aa7ff;
+    --on-tone: #101215;
+    --shadow: rgba(0, 0, 0, 0.6);
+    --scrim: rgba(0, 0, 0, 0.6);
+    --add-bg: #15301e;
+    --add-fg: #5fcf7a;
+    --delete-bg: #3a1c1e;
+    --delete-fg: #f08a8a;
+    --note-bg: #2f2914;
+    --note-line: #d9a400;
+    --point-1: #7aa7ff;
+    --point-2: #f0a35c;
+    --point-3: #4fc7b3;
+    --point-4: #ee86bf;
+    --point-5: #ad98ff;
+    --point-6: #d0bd4a;
+  }
+}
+* { box-sizing: border-box; }
+/* Component rules set display, which would otherwise beat the hidden attribute. */
+[hidden] { display: none !important; }
+html { --topbar-h: 56px; scroll-padding-top: calc(var(--topbar-h) + 44px); }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+h1, h2, h3, h4 { margin: 0; font-size: 1rem; line-height: 1.35; }
+h2 { color: var(--text-2); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+a { color: var(--focus); }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+code, pre, table.diff { font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Noto Sans Mono", monospace; font-size: 0.875em; }
+code { padding: 0.1em 0.3em; border-radius: 4px; background: var(--surface-2); overflow-wrap: anywhere; }
+pre { padding: 10px 12px; border-radius: 6px; background: var(--surface-2); overflow-x: auto; }
+pre code { padding: 0; background: none; }
+blockquote { margin: 8px 0; padding: 4px 12px; border-left: 3px solid var(--border-strong); color: var(--text-2); }
+.prose p { margin: 0 0 0.6em; }
+.prose p:last-child, .prose ul:last-child, .prose ol:last-child { margin-bottom: 0; }
+.prose ul, .prose ol { margin: 0 0 0.6em; padding-left: 1.4em; }
+.quiet-button { padding: 3px 10px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); font-size: 0.8rem; cursor: pointer; }
+.quiet-button:hover { border-color: var(--text-2); }
+.link-button { padding: 0; border: 0; background: none; color: var(--focus); font-size: 0.8rem; text-decoration: underline; cursor: pointer; }
+.primary-button { padding: 6px 14px; border: 1px solid var(--text); border-radius: 6px; background: var(--text); color: var(--surface); font-weight: 600; cursor: pointer; }
+.secondary-button { padding: 4px 12px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); font-weight: 600; cursor: pointer; }
+.secondary-button:hover { border-color: var(--text-2); }
+.primary-button:disabled, .secondary-button:disabled { opacity: 0.45; cursor: default; }
+.state { margin: 0; color: var(--text-2); font-size: 0.8rem; }
+body:not(.live) .live-only { display: none !important; }
+
+.banner {
+  position: fixed;
+  top: 8px;
+  left: 50%;
+  z-index: 60;
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 32px));
+  padding: 8px 12px;
+  border: 1px solid var(--note-line);
+  border-radius: 8px;
+  background: var(--note-bg);
+  box-shadow: 0 6px 24px var(--shadow);
+  font-size: 0.8rem;
+}
+.banner .actions { margin-top: 6px; }
+
+.topbar { position: sticky; top: 0; z-index: 30; border-bottom: 1px solid var(--border); background: var(--surface); }
+.topbar-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 16px;
+  max-width: 1720px;
+  margin: 0 auto;
+  padding: 6px max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px));
+}
+.title { flex: 1 1 18em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.size { margin: 0; color: var(--text-2); font-size: 0.8rem; white-space: nowrap; }
+.size .plus { color: var(--add-fg); font-weight: 600; }
+.size .minus { color: var(--delete-fg); font-weight: 600; }
+.server-status { color: var(--delete-fg); font-size: 0.8rem; }
+.meta-details { position: relative; font-size: 0.8rem; }
+.meta-details summary { color: var(--text-2); cursor: pointer; }
+.meta-details dl {
+  position: absolute;
+  right: 0;
+  z-index: 40;
+  width: min(520px, calc(100vw - 32px));
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 6px 24px var(--shadow);
+}
+.meta-details dl div { display: flex; gap: 8px; }
+.meta-details dt { min-width: 7em; color: var(--text-2); }
+.meta-details dd { margin: 0; overflow-wrap: anywhere; }
+.tabs { display: flex; flex: 1 0 100%; gap: 4px; }
+.tabs button {
+  padding: 5px 10px 6px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--text-2);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tabs button:hover { color: var(--text); }
+.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--text); }
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 64fr) minmax(0, 36fr);
+  grid-template-areas: "primary stage";
+  gap: 18px;
+  align-items: start;
+  max-width: 1720px;
+  margin: 0 auto;
+  padding: 16px max(16px, env(safe-area-inset-right, 0px)) 16px max(16px, env(safe-area-inset-left, 0px));
+}
+.primary { grid-area: primary; min-width: 0; }
+.stage {
+  grid-area: stage;
+  position: sticky;
+  top: calc(var(--topbar-h) + 16px);
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--topbar-h) - 32px);
+  min-width: 0;
+}
+/* The overview at rest is one centred column read top to bottom. */
+body[data-mode="top-down"]:not(.is-reading) .layout { display: block; max-width: 1100px; padding-top: 24px; padding-bottom: 48px; }
+body[data-mode="top-down"]:not(.is-reading) .stage { display: none; }
+body[data-mode="top-down"] #difflist, body:not([data-mode="top-down"]) #overview { display: none; }
+body[data-mode="top-down"] #chain-pane, body:not([data-mode="top-down"]) #explain-pane { display: none; }
+body:not([data-mode="review"]) .review-panel { display: none; }
+
+/* Reading view: the ideas become a rail and the pane takes the rest of the
+   window. The pane is fixed, so its height never stretches the rail. */
+body.is-reading .layout {
+  --rail-w: 280px;
+  --layout-edge: max(0px, (100vw - 1720px) / 2);
+  grid-template-columns: var(--rail-w) minmax(0, 1fr);
+  grid-template-areas: "primary .";
+}
+body.is-reading .stage { display: contents; }
+body.is-reading .detail {
+  position: fixed;
+  top: calc(var(--topbar-h) + 16px);
+  bottom: 16px;
+  left: calc(var(--layout-edge) + 16px + var(--rail-w) + 18px);
+  right: calc(var(--layout-edge) + 16px);
+  z-index: 10;
+}
+body.is-reading .overview > :not(#ideas-block),
+body.is-reading #start-reading, body.is-reading #ideas-hint,
+body.is-reading .idea-text, body.is-reading .idea-files, body.is-reading .chevron { display: none; }
+body.is-reading .idea-row { padding: 6px 8px; gap: 8px; }
+body.is-reading .idea-title { font-weight: 400; }
+body.is-reading .idea-row.is-current { background: var(--surface); box-shadow: inset 3px 0 0 var(--text); }
+body.is-reading .idea-row.is-current .idea-title { font-weight: 600; }
+
+.overview { display: grid; gap: 28px; min-width: 0; }
+.overview > *, .block > * { min-width: 0; }
+.summary { margin: 0; font-size: 1.3rem; font-weight: 600; line-height: 1.35; }
+.block { display: grid; gap: 8px; }
+.block-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.clamp.is-expanded { display: block; }
+.hint { margin: 0; color: var(--text-2); font-size: 0.8rem; }
+.browse { margin: 0; font-size: 0.8rem; }
+.browse a { color: var(--text-2); }
+
+.flow { display: grid; justify-items: center; gap: 4px; }
+.flow .diagram { width: 100%; margin: 0; }
+.flow .diagram-scroll { display: flex; justify-content: center; overflow: hidden; }
+.flow .diagram svg { display: block; max-width: 100%; height: auto; min-width: 0 !important; color: var(--text-3); }
+.flow.is-thumb .diagram { cursor: zoom-in; }
+.flow.is-thumb .diagram-node { pointer-events: none; }
+.diagram figcaption { margin-top: 4px; color: var(--text-2); font-size: 0.8rem; text-align: center; }
+.diagram-node rect { fill: var(--surface); stroke: var(--border-strong); }
+.diagram-node text { fill: var(--text); }
+.diagram-node[data-point] { cursor: pointer; }
+.diagram-node[data-point] rect { fill: var(--tone-soft); stroke: var(--tone); }
+.diagram-node[data-point]:focus { outline: none; }
+.diagram-node[data-point]:focus-visible rect { stroke: var(--focus); stroke-width: 3; }
+.diagram-node.is-lit rect { stroke-width: 3; }
+.diagram-key-dot { fill: var(--tone); }
+.diagram text.diagram-key { fill: var(--on-tone); font-weight: 700; }
+.diagram-label-bg { fill: var(--bg); }
+.diagram-edge-label { fill: var(--text-2); }
+
+.idea-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.idea-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.idea-row:hover, .idea-row.is-lit { background: var(--surface); }
+.idea-row:hover .chevron, .idea-row.is-lit .chevron { color: var(--text); }
+.idea-body { display: grid; flex: 1 1 auto; gap: 2px; min-width: 0; }
+.idea-title { font-weight: 600; overflow-wrap: anywhere; }
+.idea-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--text-2); }
+.idea-files { flex: 0 0 auto; padding-top: 2px; color: var(--text-2); font-size: 0.8rem; white-space: nowrap; }
+.chevron { flex: 0 0 auto; color: var(--text-3); font-size: 1.4rem; line-height: 1; }
+.tone-1 { --tone: var(--point-1); }
+.tone-2 { --tone: var(--point-2); }
+.tone-3 { --tone: var(--point-3); }
+.tone-4 { --tone: var(--point-4); }
+.tone-5 { --tone: var(--point-5); }
+.tone-6 { --tone: var(--point-6); }
+.tone-1, .tone-2, .tone-3, .tone-4, .tone-5, .tone-6 { --tone-soft: color-mix(in srgb, var(--tone) 14%, var(--surface)); }
+.point-key {
+  display: inline-block;
+  flex: 0 0 auto;
+  min-width: 1.6em;
+  margin-top: 1px;
+  border-radius: 4px;
+  background: var(--tone);
+  color: var(--on-tone);
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.6;
+  text-align: center;
+}
+.figures { display: flex; flex-wrap: wrap; gap: 8px; }
+figure.shot { margin: 0; max-width: 100%; }
+.thumb { display: block; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); cursor: zoom-in; overflow: hidden; }
+.thumb img { display: block; height: 64px; width: auto; max-width: 100%; object-fit: cover; }
+.detail .thumb img { height: auto; max-height: 200px; }
+figure.shot figcaption { max-width: 32em; margin-top: 4px; color: var(--text-2); font-size: 0.8rem; }
+
+.panel { min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.detail { display: flex; flex: 1 1 0; flex-direction: column; min-height: 140px; overflow: hidden; }
+.detail-head { display: grid; gap: 6px; padding: 8px 14px; border-bottom: 1px solid var(--border); }
+.detail-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.detail-title { display: flex; flex: 1 1 auto; align-items: baseline; gap: 8px; min-width: 0; margin: 0; font-weight: 600; }
+.detail-title .kind { flex: 0 0 auto; color: var(--text-2); font-size: 0.8rem; }
+.detail-title .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body[data-mode="top-down"] .detail-title .name { white-space: normal; overflow-wrap: anywhere; }
+#detail-close { flex: 0 0 auto; white-space: nowrap; }
+body:not([data-mode="top-down"]) #detail-close { order: 9; }
+.idea-nav { display: flex; flex: 0 0 auto; gap: 6px; }
+body:not([data-mode="top-down"]) .idea-nav { display: none; }
+.pane-tools { justify-content: space-between; }
+.restore-note { margin: 0; color: var(--text-2); font-size: 0.8rem; white-space: nowrap; }
+.pane-tabs { display: flex; gap: 2px; }
+.pane-tabs button { position: relative; padding: 2px 8px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--text-2); font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+.pane-tabs button[aria-selected="true"] { border-color: var(--border-strong); color: var(--text); }
+.pane-tabs .unread { position: absolute; top: -3px; right: -3px; width: 9px; height: 9px; border: 2px solid var(--surface); border-radius: 50%; background: var(--delete-fg); }
+.code-controls { display: flex; align-items: center; gap: 12px; margin-left: auto; color: var(--text-2); font-size: 0.8rem; }
+.code-controls label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
+.view-toggle { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 6px; overflow: hidden; }
+.view-toggle button { padding: 1px 8px; border: 0; background: var(--surface); color: var(--text-2); font-size: 0.8rem; cursor: pointer; }
+.view-toggle button[aria-pressed="true"] { background: var(--text); color: var(--surface); font-weight: 600; }
+.view-note { color: var(--text-2); font-size: 0.8rem; }
+.detail-body { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; padding: 12px 14px; }
+.detail-body > * { min-width: 0; }
+
+.detail-context { display: grid; gap: 8px; margin-bottom: 20px; }
+.step-section { margin: 0 0 28px; }
+.step-heading { display: flex; align-items: baseline; gap: 8px; margin-bottom: 2px; }
+.step-label { flex: 0 0 auto; color: var(--text-2); font-size: 0.8rem; font-weight: 600; }
+.step-summary { margin-bottom: 4px; color: var(--text-2); }
+.also { margin: 0 0 4px; color: var(--text-2); font-size: 0.8rem; }
+details.excerpt { margin: 8px 0 0; border: 1px solid var(--border); border-radius: 6px; }
+details.excerpt > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  position: sticky;
+  top: -12px;
+  z-index: 3;
+  padding: 3px 10px;
+  border-radius: 6px 6px 0 0;
+  background: var(--surface-2);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+details.excerpt[open] > summary { border-bottom: 1px solid var(--border); }
+.excerpt-path { min-width: 0; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-weight: 600; overflow-wrap: anywhere; }
+.lines, .delta, .status, .explained { color: var(--text-2); font-size: 0.8rem; font-weight: 400; white-space: nowrap; }
+.to-diff { margin-left: auto; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); font-size: 0.8rem; cursor: pointer; }
+.idea-end { display: flex; justify-content: flex-end; padding: 12px 0 4px; border-top: 1px solid var(--border); }
+.by-point .line[data-points]:not(.is-lit) .code { opacity: 0.4; }
+.ask-snippet { max-height: 4.5em; margin: 0; padding: 4px 8px; overflow: hidden; color: var(--text-2); font-size: 0.8rem; white-space: pre-wrap; }
+
+.scroll { overflow-x: auto; }
+table.diff { width: 100%; border-collapse: collapse; line-height: 1.5; font-size: 0.8rem; }
+table.diff td { padding: 0 8px; vertical-align: top; }
+table.diff td.tones { width: 1%; padding: 0 3px 0 0; white-space: nowrap; line-height: 0; }
+.tones i { display: inline-block; width: 3px; height: 1.2rem; margin-right: 1px; background: var(--tone); }
+.has-focus .line[data-points]:not(.is-lit) .tones i { opacity: 0.3; }
+table.diff .num { width: 1%; color: var(--text-3); text-align: right; user-select: none; white-space: nowrap; }
+table.diff .mark { position: relative; width: 3.2ch; min-width: 3.2ch; padding: 0 2px; color: var(--note-line); font-weight: 700; user-select: none; white-space: nowrap; }
+table.diff .sign { width: 1%; padding: 0 2px; user-select: none; }
+table.diff .code { white-space: pre; }
+body.wrap-lines table.diff .code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.line.add { background: var(--add-bg); }
+.line.add .sign { color: var(--add-fg); }
+.line.delete { background: var(--delete-bg); }
+.line.delete .sign { color: var(--delete-fg); }
+table.diff tr.gap td { height: 8px; border-top: 1px dashed var(--border); border-bottom: 1px dashed var(--border); background: var(--surface-2); }
+.line.has-note { cursor: help; }
+.line.has-note .code { box-shadow: inset 3px 0 0 var(--note-line); }
+.line:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+#difflist .line { cursor: pointer; scroll-margin-top: calc(var(--topbar-h) + 48px); }
+.line.same-step .num { background: var(--surface-2); color: var(--text); }
+.line.hovered .code { box-shadow: inset 3px 0 0 var(--text-2); }
+.line.pinned .code { box-shadow: inset 4px 0 0 var(--text); }
+.line.pinned .num { background: var(--text); color: var(--surface); }
+.line.commented .mark::after { content: "\25CF"; position: absolute; right: 2px; color: var(--focus); }
+table.diff tr.note-row td, table.diff tr.comment-row td { padding: 4px 8px 8px; white-space: normal; }
+.note-sticky { position: sticky; left: 8px; max-width: min(76ch, calc(var(--scroll-w, 100vw) - 24px)); }
+.comment-inline { position: sticky; left: 8px; max-width: min(76ch, calc(var(--scroll-w, 100vw) - 24px)); padding: 6px 10px; border-left: 3px solid var(--focus); border-radius: 0 6px 6px 0; background: var(--surface-2); font: 0.8rem/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+.comment-inline strong { margin-right: 6px; }
+tbody.hunk-toggle td { padding: 2px 8px; background: var(--surface-2); }
+.hunk-show { padding: 0; border: 0; background: none; color: var(--focus); font-size: 0.8rem; cursor: pointer; text-decoration: underline; }
+/* Each block of code carries a unified and a split table; the container's
+   split-on class picks one. */
+.scroll > table.split { display: none; }
+.split-on .scroll:not(.one-sided) > table.unified { display: none; }
+.split-on .scroll:not(.one-sided) > table.split { display: table; }
+table.diff.split { table-layout: fixed; width: 100%; }
+table.diff.split col { width: 50%; }
+table.diff.split td.half { padding: 0 6px 0 0; vertical-align: top; }
+table.diff.split td.half.new { border-left: 1px solid var(--border); }
+table.diff.split td.filler { background: var(--surface-2); }
+/* Split rows wrap long lines, so both sides of a pair stay on one row. */
+table.diff.split .half > .tones, table.diff.split .half > .num, table.diff.split .half > .mark, table.diff.split .half > .sign { float: left; user-select: none; }
+table.diff.split .half > .tones { width: 8px; height: 1.2rem; line-height: 0; }
+table.diff.split .half > .num { width: 5.2ch; padding-right: 6px; color: var(--text-3); text-align: right; }
+table.diff.split .half > .mark { position: relative; width: 2.6ch; color: var(--note-line); font-weight: 700; }
+table.diff.split .half > .sign { width: 1.6ch; }
+table.diff.split .half > .code { display: block; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.line.half.add .sign { color: var(--add-fg); }
+.line.half.delete .sign { color: var(--delete-fg); }
+.note {
+  max-width: 76ch;
+  padding: 8px 12px;
+  border-left: 3px solid var(--note-line);
+  border-radius: 0 6px 6px 0;
+  background: var(--note-bg);
+  color: var(--text);
+  font: 0.8rem/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+}
+.note p { margin: 4px 0; }
+.note .question { font-weight: 600; }
+.note + .note { margin-top: 8px; }
+#note-store { display: none; }
+#popover { position: fixed; z-index: 45; border-radius: 6px; box-shadow: 0 6px 24px var(--shadow); pointer-events: none; }
+#popover .note { max-width: none; }
+
+.difflist { display: grid; gap: 10px; min-width: 0; }
+.difflist > * { min-width: 0; }
+.difflist-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.coverage { margin: 0; color: var(--text-2); font-size: 0.8rem; }
+.diff-back { position: sticky; top: var(--topbar-h); z-index: 8; padding: 4px 0; background: var(--bg); }
+section.file { border: 1px solid var(--border); border-radius: 6px; background: var(--surface); scroll-margin-top: calc(var(--topbar-h) + 8px); }
+.file-head { position: sticky; top: var(--topbar-h); z-index: 5; margin: 0; border-radius: 6px; background: var(--surface); font-weight: 400; }
+.file-toggle[aria-expanded="true"] { border-bottom: 1px solid var(--border); }
+.file-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  width: 100%;
+  padding: 6px 12px;
+  border: 0;
+  background: none;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+}
+.file-toggle::before { content: "\25B8"; color: var(--text-3); }
+.file-toggle[aria-expanded="true"]::before { content: "\25BE"; }
+.file-toggle code { padding: 0; background: none; font-weight: 600; }
+.skipped-group { padding: 8px 12px; border: 1px dashed var(--border-strong); border-radius: 6px; color: var(--text-2); font-size: 0.8rem; }
+.skipped-group summary { cursor: pointer; font-weight: 600; }
+.skipped-list { margin: 8px 0 0; padding-left: 1.2em; }
+.skipped-list li { margin: 2px 0; overflow-wrap: anywhere; }
+
+.chain-empty { margin: 0; padding: 4px 0; color: var(--text-2); }
+.chain { display: grid; gap: 6px; }
+.chain-location { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.chain-label { margin: 10px 0 0; color: var(--text-2); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+.chain-step, .chain-point { display: grid; gap: 4px; }
+.chain-step h4, .chain-point h4 { display: flex; align-items: baseline; gap: 8px; }
+.chain-step .prose, .chain-point .prose, .chain-why { color: var(--text-2); }
+.chain-step .step-number { flex: 0 0 auto; color: var(--text-2); font-size: 0.8rem; }
+.chain-step .step-number::before { content: "Step "; }
+.review-panel { display: grid; gap: 6px; margin: 0 0 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.review-panel .confirm { padding: 8px; border: 1px solid var(--note-line); border-radius: 6px; background: var(--note-bg); }
+.review-panel .confirm p { margin: 0 0 6px; }
+textarea { display: block; width: 100%; padding: 8px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; resize: vertical; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.thread { display: grid; gap: 8px; }
+.message { padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.message .where { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 4px; color: var(--text-2); font-size: 0.8rem; overflow-wrap: anywhere; }
+.message .text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.message .reply { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border); }
+.ask { display: grid; flex: 1 1 auto; align-content: start; gap: 8px; min-height: 0; overflow: auto; padding: 8px 14px; }
+#ask-thread { display: grid; gap: 8px; }
+body.ask-open .detail-body { display: none; }
+
+dialog { max-width: min(1200px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }
+dialog::backdrop { background: var(--scrim); }
+dialog .dialog-head { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+#lightbox img { display: block; max-width: 100%; max-height: calc(100vh - 140px); margin: 0 auto; }
+#diagram-dialog .diagram-scroll { overflow: auto; }
+#diagram-dialog .diagram svg { display: block; max-width: none; margin: 0 auto; color: var(--text-3); }
+
+@media (max-height: 800px) {
+  .clamp { -webkit-line-clamp: 2; }
+  .thumb img { height: 48px; }
+}
+@media (max-width: 899px) {
+  .layout, body.is-reading .layout { display: flex; flex-direction: column; gap: 12px; }
+  .layout > * { width: 100%; }
+  .stage { display: contents; }
+  .overview { gap: 22px; }
+  .summary { font-size: 1.15rem; }
+  /* In All changes and Review the explanation is a bottom sheet over the diff. */
+  body:not([data-mode="top-down"]) .detail {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 35;
+    height: 68vh;
+    border-radius: 12px 12px 0 0;
+    box-shadow: 0 -8px 28px var(--shadow);
+    visibility: hidden;
+    transform: translateY(105%);
+    transition: transform 0.16s ease-out, visibility 0.16s;
+  }
+  body.sheet-open .detail { visibility: visible; transform: none; }
+  body.sheet-open .layout { padding-bottom: 70vh; }
+  /* Reading an idea fills the window below the top bar. */
+  body.is-reading .overview { display: none; }
+  body.is-reading .detail { position: fixed; top: var(--topbar-h); left: 0; right: 0; bottom: 0; z-index: 35; border-radius: 0; }
+  .idea-nav .nav-word { display: none; }
+  body[data-mode="top-down"] .detail-row { flex-wrap: wrap; }
+  body[data-mode="top-down"] .detail-title { order: 3; flex-basis: 100%; }
+  .idea-nav { margin-left: auto; }
+  /* Below the split breakpoint the diff is always unified, so only Wrap lines applies. */
+  .view-toggle, .view-note { display: none !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
+}
+</style>
+</head>
+<body data-mode="top-down" data-generated="${generated_at}">
+<div id="server-banner" class="banner" role="status" hidden></div>
+<div id="stale-banner" class="banner" role="status" hidden>This page was rendered again with a newer walkthrough.
+<div class="actions"><button type="button" class="secondary-button" id="stale-reload">Reload</button><button type="button" class="link-button" id="stale-dismiss">Later</button></div></div>
+<header class="topbar" id="topbar">
+<div class="topbar-inner">
+<h1 class="title">${title}</h1>
+<p class="size">${size} <span class="shas"><code>${short_base}</code> &rarr; <code>${short_head}</code></span></p>
+<span class="server-status" id="server-status" role="status" hidden>Local server stopped: Ask and Review are off.</span>
+<details class="meta-details"><summary>Details</summary><dl>
+${meta_rows}
+</dl></details>
+<div class="tabs" role="tablist" aria-label="Views">
+<button type="button" role="tab" id="tab-top-down" data-mode="top-down" aria-selected="true" tabindex="0">Overview</button>
+<button type="button" role="tab" id="tab-bottom-up" data-mode="bottom-up" aria-selected="false" tabindex="-1">All changes</button>
+<button type="button" role="tab" id="tab-review" class="live-only" data-mode="review" aria-selected="false" tabindex="-1">Review</button>
+</div>
+</div>
+</header>
+
+<div class="layout">
+<main class="primary" id="primary">
+<div class="overview" id="overview">
+<p class="summary">${summary}</p>
+<section class="block" id="why-block" aria-labelledby="why-heading">
+<div class="block-head"><h2 id="why-heading">Why</h2><button type="button" class="link-button" id="why-more" aria-expanded="false" hidden>Read more</button></div>
+<div class="prose clamp" id="why-text">
+${motivation}
+</div>
+${motivation_figures}
+</section>
+<div class="flow" id="flow">
+${diagram}
+<button type="button" class="link-button" id="diagram-open" hidden>Enlarge the flowchart</button>
+</div>
+<section class="block" id="ideas-block" aria-labelledby="ideas-heading">
+<div class="block-head"><h2 id="ideas-heading">Ideas</h2><button type="button" class="primary-button" id="start-reading">Start reading &rarr;</button></div>
+<p class="hint" id="ideas-hint">Click an idea to read its code.</p>
+<ul class="idea-list" id="idea-list">
+${idea_rows}
+</ul>
+</section>
+<p class="browse">${browse_link}</p>
+</div>
+<div class="difflist" id="difflist">
+<div class="difflist-head" id="difflist-head">
+${coverage_summary}
+<div class="code-controls" id="code-controls">
+<span class="view-note" id="view-note" hidden>Unified: too narrow for two columns</span>
+<span class="view-toggle" role="group" aria-label="Diff layout"><button type="button" id="view-split" data-view="split" aria-pressed="true">Split</button><button type="button" id="view-unified" data-view="unified" aria-pressed="false">Unified</button></span>
+<label for="wrap-toggle"><input type="checkbox" id="wrap-toggle"><span>Wrap lines</span></label>
+</div>
+</div>
+<div class="diff-back" id="diff-back" hidden><button type="button" class="quiet-button" id="diff-back-button"></button></div>
+${file_sections}
+${skipped_group}
+</div>
+</main>
+
+<aside class="stage" id="stage">
+<section class="panel detail" id="detail" aria-labelledby="detail-title">
+<div class="detail-head">
+<div class="detail-row">
+<button type="button" class="quiet-button" id="detail-close" hidden>&lsaquo; Overview</button>
+<p class="detail-title" id="detail-title"><span class="kind">Explanation</span></p>
+<div class="idea-nav" id="idea-nav"><button type="button" class="secondary-button" id="prev-idea" aria-keyshortcuts="k">&larr;<span class="nav-word"> Previous</span></button><button type="button" class="secondary-button" id="next-idea" aria-keyshortcuts="j"><span class="nav-word">Next idea </span>&rarr;</button></div>
+</div>
+<div class="detail-row pane-tools" id="pane-tools">
+<div class="pane-tabs live-only" role="tablist" aria-label="Detail pane">
+<button type="button" role="tab" id="pane-tab-explain" aria-selected="true">Explanation</button>
+<button type="button" role="tab" id="pane-tab-ask" aria-selected="false">Ask Claude<span class="unread" id="ask-unread" hidden></span></button>
+</div>
+<p class="restore-note" id="restore-note" role="status" hidden>Restored your last place.</p>
+</div>
+</div>
+<div class="detail-body" id="detail-body" tabindex="-1">
+<div id="explain-pane" class="by-point">
+${detail_contexts}
+<div class="step-list" id="step-list">
+${step_sections}
+</div>
+<div class="idea-end"><button type="button" class="primary-button" id="next-idea-end"></button></div>
+</div>
+<div id="chain-pane">
+<section class="review-panel live-only" aria-labelledby="review-heading">
+<h3 id="review-heading">Review</h3>
+<p class="state">Claude receives your comments when you finish the review.</p>
+<p class="chain-location" id="review-location">Click a line to comment on it.</p>
+<label class="state" for="review-text">Comment</label>
+<textarea id="review-text" rows="3" placeholder="Comment on the selected line. Ctrl+Enter adds it."></textarea>
+<div class="actions"><button type="button" class="primary-button" id="review-add" disabled>Add comment</button><button type="button" class="secondary-button" id="review-finish">Finish review</button></div>
+<div class="confirm" id="review-confirm" hidden><p>No comments yet. Finishing now tells Claude that you approve the change.</p><div class="actions"><button type="button" class="primary-button" id="review-approve">Approve without comments</button><button type="button" class="secondary-button" id="review-cancel">Cancel</button></div></div>
+<p class="state" id="review-state" role="status"></p>
+<div class="thread" id="review-thread"></div>
+</section>
+<p class="chain-empty" id="chain-empty">Hover a line to see why it exists.</p>
+<div class="chain" id="chain" hidden>
+<p class="chain-location" id="chain-location"></p>
+<div id="chain-notes"></div>
+<p class="chain-label" id="chain-steps-label" hidden>Step</p>
+<div id="chain-steps">
+${chain_steps}
+</div>
+<p class="chain-label" id="chain-points-label" hidden>Idea</p>
+<div id="chain-points">
+${chain_points}
+</div>
+<p class="chain-label">Why</p>
+<div class="prose clamp chain-why">
+${motivation}
+</div>
+</div>
+</div>
+</div>
+<section class="ask live-only" id="ask" aria-label="Ask Claude" hidden>
+<div id="ask-thread"></div>
+<p class="state" id="ask-context"></p>
+<pre class="ask-snippet" id="ask-snippet" hidden></pre>
+<label class="state" for="ask-text">Question</label>
+<textarea id="ask-text" rows="3" placeholder="Ask about what you selected. Ctrl+Enter sends."></textarea>
+<div class="actions"><button type="button" class="primary-button" id="ask-send" disabled>Send</button></div>
+<p class="state" id="ask-state" role="status"></p>
+</section>
+</section>
+</aside>
+</div>
+
+<div id="note-store">
+${note_store}
+</div>
+<div id="popover" hidden></div>
+<dialog id="lightbox" aria-labelledby="lightbox-caption"><div class="dialog-head"><p id="lightbox-caption"></p><button type="button" class="quiet-button" data-close>Close</button></div><img id="lightbox-image" alt=""></dialog>
+<dialog id="diagram-dialog" aria-label="Flowchart"><div class="dialog-head"><h2>How the ideas connect</h2><button type="button" class="quiet-button" data-close>Close</button></div><div id="diagram-dialog-slot"></div></dialog>
+
+<script type="module">
+// A module script runs in strict mode with its own scope, so the page needs
+// no wrapper function to keep its names out of the global object.
+const REVERT_DELAY_MS = 350;
+const NO_FOCUS = { points: [], steps: [], excerpts: [], files: [] };
+// Pointer speed (px/ms) above which a move aimed at the detail pane counts
+// as travelling there; slow tracing along a row stays below it.
+const TRAVEL_SPEED = 0.3;
+const AIM_WINDOW_MS = 100;
+const AIM_MARGIN_PX = 24;
+const MAX_FLOW_SCALE = 1.2;
+// The flowchart draws node text at 12px; below 11px on screen it turns into
+// a thumbnail that opens the enlarged flowchart.
+const FLOW_FONT_PX = 12;
+const MIN_READABLE_PX = 11;
+const wideLayout = window.matchMedia("(min-width: 900px)");
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const isLive = window.location.protocol === "http:";
+const STORAGE_KEY = "walkthrough:" + document.title;
+
+const byId = (id) => document.getElementById(id);
+const listAll = (selector, root) => Array.prototype.slice.call((root || document).querySelectorAll(selector));
+const splitWords = (text) => (text ? text.split(" ") : []);
+const sharesAny = (first, second) => first.some((item) => second.indexOf(item) >= 0);
+
+const state = {
+  mode: "",
+  pinned: null,
+  shown: null,
+  pinnedRow: null,
+  shownRow: null,
+  lastAppliedKey: "",
+  scrollByMode: {},
+  pinOrigin: null,
+  quietFocus: false,
+  litPoint: "",
+  paneMemory: null,
+  restorePane: false,
+  returnTo: null,
+};
+
+function scrollBehavior() {
+  return reducedMotion.matches ? "auto" : "smooth";
+}
+
+function measureTopbar() {
+  document.documentElement.style.setProperty("--topbar-h", byId("topbar").offsetHeight + "px");
+}
+
+function cloneNotes(row) {
+  const fragment = document.createDocumentFragment();
+  splitWords(row.getAttribute("data-notes")).forEach((noteId) => {
+    const clone = byId(noteId).cloneNode(true);
+    clone.removeAttribute("id");
+    fragment.appendChild(clone);
+  });
+  return fragment;
+}
+
+// A line element is a unified row or one side of a split row; data-old and
+// data-new name the line at the base and at the head revision.
+function readRowLines(row) {
+  return { oldLine: row.getAttribute("data-old") || "", newLine: row.getAttribute("data-new") || "" };
+}
+
+function isCodeRow(row) {
+  return Boolean(row) && Boolean(row.classList) && row.classList.contains("line");
+}
+
+function rowOf(line) {
+  return line.tagName === "TR" ? line : line.closest("tr");
+}
+
+function listExcerpts() {
+  return listAll("#step-list details.excerpt");
+}
+
+function listShownExcerpts() {
+  return listExcerpts().filter((excerpt) => !excerpt.hidden && !excerpt.closest(".step-section").hidden);
+}
+
+function listIdeaIds() {
+  return listAll("#idea-list .idea-row").map((row) => row.getAttribute("data-point"));
+}
+
+function readIdeaName(pointId) {
+  const row = document.querySelector('#idea-list .idea-row[data-point="' + pointId + '"]');
+  return { key: row.querySelector(".point-key").textContent, title: row.querySelector(".idea-title").textContent };
+}
+
+// Selections name what the reader asked for; resolving one lists every
+// element that belongs to it, so all views light up the same things.
+// A selection names one idea; resolving it lists the excerpts, steps and
+// files that show the idea's code.
+function resolveFocus(selection) {
+  if (!selection) { return NO_FOCUS; }
+  const excerpts = listExcerpts().filter((excerpt) => splitWords(excerpt.getAttribute("data-points")).indexOf(selection.id) >= 0);
+  return {
+    points: [selection.id],
+    steps: Array.from(new Set(excerpts.map((excerpt) => excerpt.getAttribute("data-step")))),
+    excerpts: excerpts.map((excerpt) => excerpt.id),
+    files: Array.from(new Set(excerpts.map((excerpt) => excerpt.getAttribute("data-path")))),
+  };
+}
+
+function markCurrentIdea(pinned) {
+  listAll("#idea-list .idea-row").forEach((row) => {
+    const isCurrent = Boolean(pinned) && pinned.id === row.getAttribute("data-point");
+    row.classList.toggle("is-current", isCurrent);
+    if (isCurrent) { row.setAttribute("aria-current", "true"); } else { row.removeAttribute("aria-current"); }
+  });
+}
+
+// On the overview, an idea row and its flowchart nodes light each other.
+function lightLinked(pointId) {
+  state.litPoint = pointId || "";
+  listAll("#idea-list .idea-row, #flow .diagram-node[data-point]").forEach((element) => {
+    element.classList.toggle("is-lit", Boolean(pointId) && element.getAttribute("data-point") === pointId);
+  });
+}
+
+function lightPage(focus) {
+  document.body.classList.toggle("has-focus", focus.points.length > 0);
+  const rowScope = state.mode === "top-down" ? "#step-list" : "#difflist";
+  listAll(rowScope + " .line[data-points]").forEach((row) => {
+    row.classList.toggle("is-lit", sharesAny(splitWords(row.getAttribute("data-points")), focus.points));
+  });
+}
+
+function appendTitlePart(parent, className, text) {
+  const part = document.createElement("span");
+  part.className = className;
+  part.textContent = text;
+  parent.appendChild(part);
+  return part;
+}
+
+function showDetailTitle(kindText, nameText, lineText, fullText) {
+  const titleElement = byId("detail-title");
+  titleElement.textContent = "";
+  titleElement.title = fullText || "";
+  appendTitlePart(titleElement, "kind", kindText);
+  if (nameText) { appendTitlePart(titleElement, "name", nameText); }
+  if (lineText) { appendTitlePart(titleElement, "line-no", lineText); }
+}
+
+function describeSelectionTitle(selection) {
+  if (!selection) { return ["Overview", ""]; }
+  const name = readIdeaName(selection.id);
+  return ["Idea " + name.key, name.title];
+}
+
+function updateCloseButton() {
+  const close = byId("detail-close");
+  if (state.mode === "top-down") {
+    close.hidden = !state.pinned;
+    close.textContent = "\u2039 Overview";
+    return;
+  }
+  close.hidden = !state.pinnedRow && !document.body.classList.contains("sheet-open");
+  close.textContent = wideLayout.matches ? "Unpin" : "Close";
+}
+
+// Every excerpt starts open; the pane remembers which ones the reader
+// folded and where it was scrolled, per idea.
+function openExcerpts(selection, shown) {
+  const key = selectionKey(selection);
+  if (key === state.lastAppliedKey) { return; }
+  state.lastAppliedKey = key;
+  const memory = state.paneMemory;
+  const restore = state.restorePane && memory && memory.key === key;
+  state.restorePane = false;
+  shown.forEach((excerpt) => { excerpt.open = !restore || memory.closed.indexOf(excerpt.id) < 0; });
+  const top = restore ? memory.scrollTop : 0;
+  byId("detail-body").scrollTop = top;
+  if (restore) { window.requestAnimationFrame(() => { byId("detail-body").scrollTop = top; }); }
+}
+
+function showExplainPane(selection, focus) {
+  if (!selection) { return; }
+  listAll(".detail-context").forEach((element) => { element.hidden = element.getAttribute("data-context") !== "point-" + selection.id; });
+  listAll("#step-list .step-section").forEach((section) => {
+    const excerpts = listAll("details.excerpt", section);
+    excerpts.forEach((excerpt) => { excerpt.hidden = focus.excerpts.indexOf(excerpt.id) < 0; });
+    section.hidden = excerpts.every((excerpt) => excerpt.hidden);
+    describeSharedStep(section, selection.id);
+  });
+  openExcerpts(selection, listShownExcerpts());
+  showIdeaNavigation(selection);
+}
+
+// A step that serves several ideas shows under each; a quiet line names the others.
+function describeSharedStep(section, pointId) {
+  const others = splitWords(section.getAttribute("data-points")).filter((other) => other !== pointId);
+  const also = section.querySelector(".also");
+  also.hidden = others.length === 0;
+  also.textContent = others.map((other) => {
+    const name = readIdeaName(other);
+    return "Also part of idea " + name.key + ": " + name.title;
+  }).join(" \u00b7 ");
+}
+
+function showIdeaNavigation(selection) {
+  const ideas = listIdeaIds();
+  const index = ideas.indexOf(selection.id);
+  const isLast = index === ideas.length - 1;
+  byId("prev-idea").disabled = index <= 0;
+  byId("next-idea").title = isLast ? "Back to overview (j)" : "Next idea (j)";
+  byId("prev-idea").title = "Previous idea (k)";
+  byId("next-idea").querySelector(".nav-word").textContent = isLast ? "Back to overview " : "Next idea ";
+  const next = isLast ? null : readIdeaName(ideas[index + 1]);
+  byId("next-idea-end").textContent = next ? "Next idea " + next.key + ": " + next.title + " \u2192" : "Back to overview";
+}
+
+// Moves to the previous or next idea; past the last one the reader is back
+// on the overview, so the next step is never a dead end.
+function stepIdea(delta) {
+  const ideas = listIdeaIds();
+  const index = state.pinned ? ideas.indexOf(state.pinned.id) : -1;
+  const target = index + delta;
+  if (target < 0) { return; }
+  if (target >= ideas.length) {
+    clearSelection();
+    return;
+  }
+  pinSelection({ kind: "point", id: ideas[target] }, false, state.pinOrigin);
+}
+
+function selectionKey(selection) {
+  return selection ? selection.kind + ":" + selection.id : "";
+}
+
+// The pane only ever shows the pinned idea; hover and focus never change it.
+function showSelection(selection) {
+  state.shown = selection;
+  const focus = resolveFocus(selection);
+  lightPage(focus);
+  markCurrentIdea(state.pinned);
+  if (state.mode === "top-down") {
+    showExplainPane(selection, focus);
+    const title = describeSelectionTitle(selection);
+    showDetailTitle(title[0], title[1]);
+    byId("detail").setAttribute("data-selection", selectionKey(selection));
+    updateCloseButton();
+    fitFlowchart();
+  }
+  describeAskContext();
+  checkSelectionInvariant();
+}
+
+// A cheap guard: the pane and the rail must name the pinned idea.
+function checkSelectionInvariant() {
+  if (state.mode !== "top-down") { return; }
+  const expected = selectionKey(state.pinned);
+  const shownKey = byId("detail").getAttribute("data-selection") || "";
+  const current = listAll("#idea-list .idea-row.is-current").map((row) => "point:" + row.getAttribute("data-point"));
+  const railKey = current.length === 1 ? current[0] : current.length === 0 ? "" : "several";
+  if (shownKey !== expected || (state.pinned && railKey !== expected)) {
+    console.error("walkthrough: the pane shows " + shownKey + " and the rail " + railKey + " but the pinned idea is " + expected);
+  }
+}
+
+function applyPinnedLayout() {
+  document.body.classList.toggle("is-reading", state.mode === "top-down" && Boolean(state.pinned));
+  placeCodeControls();
+  saveState();
+  window.requestAnimationFrame(applyCodeViews);
+}
+
+// The diff layout controls sit in the header of whichever code is on screen.
+function placeCodeControls() {
+  const controls = byId("code-controls");
+  const home = state.mode === "top-down" ? byId("pane-tools") : byId("difflist-head");
+  if (controls.parentElement !== home) { home.appendChild(controls); }
+  byId("pane-tools").hidden = state.mode !== "top-down" && !isLive;
+}
+
+function pinSelection(selection, fromKeyboard, origin) {
+  // Clicking the pinned idea again keeps it; Esc and "Overview" unpin.
+  state.pinned = selection;
+  state.returnTo = null;
+  state.pinOrigin = state.pinned ? origin || null : null;
+  lightLinked("");
+  applyPinnedLayout();
+  showSelection(state.pinned);
+  if (state.pinned && fromKeyboard) { byId("detail-body").focus({ preventScroll: true }); }
+}
+
+function clearSelection() {
+  const origin = state.pinOrigin;
+  state.pinned = null;
+  state.pinOrigin = null;
+  state.returnTo = null;
+  byId("restore-note").hidden = true;
+  applyPinnedLayout();
+  showSelection(null);
+  if (origin && document.contains(origin)) {
+    // Returning focus must not light the item it lands on.
+    state.quietFocus = true;
+    origin.focus({ preventScroll: true });
+    state.quietFocus = false;
+  }
+}
+
+function readSelectable(element) {
+  const point = element.closest(".idea-row, .diagram-node[data-point]");
+  return point ? { kind: "point", id: point.getAttribute("data-point") } : null;
+}
+
+// Hover intent in All changes, in the spirit of menu aim: a new line
+// previews at once, unless the pointer is travelling toward the pane that
+// explains the current one; then nothing changes until it turns away.
+const hover = { points: [], revertTimer: 0, frame: 0, render: null };
+
+function recordPointer(x, y) {
+  const now = performance.now();
+  hover.points.push({ x: x, y: y, t: now });
+  while (hover.points.length > 2 && now - hover.points[0].t > AIM_WINDOW_MS) { hover.points.shift(); }
+}
+
+function rayHitsRange(fromValue, toValue, delta, otherFrom, otherDelta, low, high) {
+  if (delta === 0 || Math.sign(delta) !== Math.sign(toValue - fromValue)) { return false; }
+  const along = (toValue - fromValue) / delta;
+  const hit = otherFrom + otherDelta * along;
+  return hit >= low - AIM_MARGIN_PX && hit <= high + AIM_MARGIN_PX;
+}
+
+function isAimingAtPane() {
+  if (!state.shownRow || hover.points.length < 2) { return false; }
+  const first = hover.points[0];
+  const last = hover.points[hover.points.length - 1];
+  const dx = last.x - first.x;
+  const dy = last.y - first.y;
+  const elapsed = Math.max(8, Math.min(50, last.t - first.t));
+  if (Math.hypot(dx, dy) / elapsed < TRAVEL_SPEED) { return false; }
+  const pane = byId("detail").getBoundingClientRect();
+  if (pane.width === 0 || pane.height === 0) { return false; }
+  if (last.x < pane.left && rayHitsRange(last.x, pane.left, dx, last.y, dy, pane.top, pane.bottom)) { return true; }
+  if (last.x > pane.right && rayHitsRange(last.x, pane.right, dx, last.y, dy, pane.top, pane.bottom)) { return true; }
+  if (last.y < pane.top && rayHitsRange(last.y, pane.top, dy, last.x, dx, pane.left, pane.right)) { return true; }
+  return last.y > pane.bottom && rayHitsRange(last.y, pane.bottom, dy, last.x, dx, pane.left, pane.right);
+}
+
+function render(action) {
+  hover.render = action;
+  if (hover.frame) { return; }
+  hover.frame = window.requestAnimationFrame(() => {
+    hover.frame = 0;
+    const next = hover.render;
+    hover.render = null;
+    if (next) { next(); }
+  });
+}
+
+function scheduleRevert(action) {
+  window.clearTimeout(hover.revertTimer);
+  hover.revertTimer = window.setTimeout(action, REVERT_DELAY_MS);
+}
+
+function cancelHover() {
+  window.clearTimeout(hover.revertTimer);
+  hover.render = null;
+}
+
+function handleTopDownPointer(target) {
+  if (state.pinned) { return; }
+  const selection = readSelectable(target);
+  const pointId = selection ? selection.id : "";
+  if (pointId !== state.litPoint) { render(() => lightLinked(pointId)); }
+}
+
+function handleBottomUpPointer(target) {
+  if (target.closest("#detail, dialog")) { cancelHover(); return; }
+  if (isAimingAtPane()) { window.clearTimeout(hover.revertTimer); return; }
+  const row = target.closest("#difflist .line");
+  if (isCodeRow(row)) {
+    window.clearTimeout(hover.revertTimer);
+    if (row !== state.shownRow) { render(() => showChain(row)); }
+    return;
+  }
+  if (state.pinnedRow && state.shownRow !== state.pinnedRow) { scheduleRevert(() => showChain(state.pinnedRow)); }
+}
+
+function handlePointerMove(event) {
+  if (event.pointerType === "touch") { return; }
+  // Scrolling under a still pointer makes the browser report moves at the
+  // same coordinates; only a real move may change the preview.
+  const last = hover.points[hover.points.length - 1];
+  if (last && event.clientX === last.x && event.clientY === last.y) { return; }
+  recordPointer(event.clientX, event.clientY);
+  if (document.querySelector("dialog[open]")) { return; }
+  if (state.mode === "top-down") { handleTopDownPointer(event.target); } else { handleBottomUpPointer(event.target); }
+}
+
+function handleSelectableClick(event) {
+  const toDiff = event.target.closest(".to-diff");
+  if (toDiff) {
+    event.preventDefault();
+    openInFullDiff(toDiff.getAttribute("data-path"), toDiff.getAttribute("data-start"));
+    return true;
+  }
+  const selection = readSelectable(event.target);
+  if (!selection || state.mode !== "top-down") { return false; }
+  cancelHover();
+  const fromKeyboard = event.detail === 0;
+  if (event.target.closest("#diagram-dialog")) { byId("diagram-dialog").close(); }
+  const origin = state.pinOrigin || (fromKeyboard ? event.target.closest("[tabindex], button") : null);
+  pinSelection(selection, fromKeyboard, origin);
+  return true;
+}
+
+function handleReadingClick(event) {
+  if (event.target.closest("#start-reading")) { pinSelection({ kind: "point", id: listIdeaIds()[0] }, event.detail === 0, event.target.closest("button")); return true; }
+  if (event.target.closest("#prev-idea")) { stepIdea(-1); return true; }
+  if (event.target.closest("#next-idea, #next-idea-end")) { stepIdea(1); return true; }
+  if (event.target.closest(".browse-all")) {
+    event.preventDefault();
+    switchMode("bottom-up", { push: true });
+    return true;
+  }
+  return false;
+}
+
+// Full diff: files fold, unexplained hunks fold, and the chain beside it
+// explains the hovered or pinned line.
+function expandFile(section) {
+  const toggle = section.querySelector(".file-toggle");
+  toggle.setAttribute("aria-expanded", "true");
+  byId(toggle.getAttribute("aria-controls")).hidden = false;
+}
+
+function findFileSection(path) {
+  return listAll("#difflist section.file").filter((section) => section.getAttribute("data-path") === path)[0] || null;
+}
+
+// Searches the lines of the view the reader sees; in a split view the new
+// side answers for a head line and the old side for a deleted one.
+function listShownLines(root) {
+  const tables = listAll("table.diff", root).filter((table) => window.getComputedStyle(table).display !== "none");
+  return tables.reduce((all, table) => all.concat(listAll(".line", table)), []);
+}
+
+function findRowByLine(root, line, isOldLine) {
+  const shown = listShownLines(root);
+  const preferred = isOldLine ? ".old" : ".new";
+  const lines = shown.slice().sort((first, second) => Number(second.matches(preferred)) - Number(first.matches(preferred)));
+  const key = isOldLine ? "oldLine" : "newLine";
+  const exact = lines.filter((row) => readRowLines(row)[key] === String(line))[0];
+  if (exact || isOldLine) { return exact || null; }
+  return shown.filter((row) => Number(readRowLines(row).newLine) >= Number(line))[0] || null;
+}
+
+// A hunk folds in both the unified and the split table at once.
+function setHunkOpen(toggleBody, isOpen) {
+  const scroll = toggleBody.closest(".scroll");
+  listAll('tbody.hunk-toggle[data-hunk="' + toggleBody.getAttribute("data-hunk") + '"]', scroll).forEach((body) => {
+    const button = body.querySelector(".hunk-show");
+    body.nextElementSibling.hidden = !isOpen;
+    button.setAttribute("aria-expanded", String(isOpen));
+    button.textContent = button.textContent.replace(/^(Show|Hide)/, isOpen ? "Hide" : "Show");
+  });
+}
+
+function revealRow(row) {
+  const body = row.closest("tbody.hunk.is-unexplained");
+  if (body && body.hidden) { setHunkOpen(body.previousElementSibling, true); }
+}
+
+// Remembers which excerpts are open and where the pane was scrolled, so a
+// trip to the full diff, a mode switch or a reload comes back to the place.
+function rememberPane() {
+  if (state.mode !== "top-down" || !state.pinned) { return; }
+  state.paneMemory = {
+    key: selectionKey(state.pinned),
+    closed: listShownExcerpts().filter((excerpt) => !excerpt.open).map((excerpt) => excerpt.id),
+    scrollTop: byId("detail-body").scrollTop,
+  };
+}
+
+function showDiffBack() {
+  const back = byId("diff-back");
+  back.hidden = !state.returnTo;
+  if (state.returnTo) { byId("diff-back-button").textContent = "\u2190 Back to " + state.returnTo; }
+}
+
+function returnFromFullDiff() {
+  state.returnTo = null;
+  showDiffBack();
+  state.restorePane = true;
+  switchMode("top-down", { push: true });
+}
+
+function openInFullDiff(path, line, isOldLine) {
+  const section = findFileSection(path);
+  if (!section) { return; }
+  if (state.mode === "top-down" && state.pinned) {
+    rememberPane();
+    state.returnTo = describeSelectionTitle(state.pinned).join(" \u00b7 ");
+  }
+  switchMode(state.mode === "review" ? "review" : "bottom-up", { keepScroll: true, push: true });
+  showDiffBack();
+  expandFile(section);
+  const row = line ? findRowByLine(section, line, isOldLine) : null;
+  if (row) {
+    revealRow(row);
+    pinRow(row, true);
+    row.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+  } else {
+    section.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+  }
+}
+
+function describeRowParts(row) {
+  const lines = readRowLines(row);
+  const path = row.closest("section.file").getAttribute("data-path");
+  return {
+    path: path,
+    name: path.split("/").pop(),
+    line: lines.newLine ? ":" + lines.newLine : " deleted line " + lines.oldLine,
+  };
+}
+
+function describeRow(row) {
+  const parts = describeRowParts(row);
+  return parts.path + (parts.line.charAt(0) === ":" ? parts.line : " (" + parts.line.trim() + ")");
+}
+
+function showChainCards(steps, points) {
+  listAll(".chain-step").forEach((card) => { card.hidden = steps.indexOf(card.getAttribute("data-step")) < 0; });
+  listAll(".chain-point").forEach((card) => { card.hidden = points.indexOf(card.getAttribute("data-point")) < 0; });
+  byId("chain-steps-label").hidden = steps.length === 0;
+  byId("chain-points-label").hidden = points.length === 0;
+  lightPage({ points: points, steps: steps, excerpts: [], files: [] });
+}
+
+// The pane header and body always describe the same line; the header names
+// whether that line is the pinned one or a preview.
+function showChainHead(row) {
+  if (!row) {
+    showDetailTitle("Explanation", "");
+  } else {
+    const parts = describeRowParts(row);
+    const kind = row === state.pinnedRow ? "Pinned line" : state.pinnedRow ? "Previewing" : "Line";
+    showDetailTitle(kind, parts.name, parts.line, describeRow(row));
+  }
+  updateCloseButton();
+}
+
+function showChain(row) {
+  if (state.mode === "top-down") { return; }
+  state.shownRow = row;
+  showChainHead(row);
+  listAll("#difflist .line.same-step, #difflist .line.hovered").forEach((other) => other.classList.remove("same-step", "hovered"));
+  const steps = row ? splitWords(row.getAttribute("data-steps")) : [];
+  const points = row ? splitWords(row.getAttribute("data-points")) : [];
+  const notes = byId("chain-notes");
+  notes.textContent = "";
+  byId("chain-location").textContent = row ? describeRow(row) + (steps.length ? "" : " — no step explains this line") : "";
+  byId("chain-empty").hidden = Boolean(row);
+  byId("chain").hidden = !row;
+  showChainCards(steps, points);
+  if (!row) { return; }
+  row.classList.add("hovered");
+  notes.appendChild(cloneNotes(row));
+  listAll("#difflist .line[data-steps]").forEach((other) => {
+    other.classList.toggle("same-step", sharesAny(splitWords(other.getAttribute("data-steps")), steps));
+  });
+}
+
+function keepRowAboveSheet(row) {
+  if (wideLayout.matches) { return; }
+  const box = row.getBoundingClientRect();
+  const sheetTop = window.innerHeight * 0.32;
+  const topbar = byId("topbar").offsetHeight;
+  if (box.top < topbar + 8 || box.bottom > sheetTop - 8) {
+    window.scrollBy({ top: box.top - Math.max(topbar + 12, sheetTop - box.height - 48), behavior: "auto" });
+  }
+}
+
+function pinRow(row, keep) {
+  if (state.pinnedRow) { state.pinnedRow.classList.remove("pinned"); }
+  state.pinnedRow = keep || row !== state.pinnedRow ? row : null;
+  if (state.pinnedRow) { state.pinnedRow.classList.add("pinned"); }
+  document.body.classList.toggle("sheet-open", Boolean(state.pinnedRow) && !wideLayout.matches);
+  showChain(state.pinnedRow || row);
+  applyPinnedLayout();
+  describeAskContext();
+  describeReviewTarget();
+  if (state.pinnedRow) { keepRowAboveSheet(state.pinnedRow); }
+}
+
+function handleDiffClick(event) {
+  const toggle = event.target.closest(".file-toggle");
+  if (toggle) {
+    const isOpen = toggle.getAttribute("aria-expanded") === "true";
+    toggle.setAttribute("aria-expanded", String(!isOpen));
+    byId(toggle.getAttribute("aria-controls")).hidden = isOpen;
+    return true;
+  }
+  const show = event.target.closest(".hunk-show");
+  if (show) {
+    const toggleBody = show.closest("tbody");
+    setHunkOpen(toggleBody, show.getAttribute("aria-expanded") !== "true");
+    // Keeps the toggle in view below the sticky file header after the rows move.
+    toggleBody.scrollIntoView({ block: "nearest" });
+    return true;
+  }
+  const row = event.target.closest("#difflist .line");
+  if (!isCodeRow(row)) { return false; }
+  pinRow(row);
+  if (state.pinnedRow && state.mode === "review") { byId("review-text").focus({ preventScroll: true }); }
+  return true;
+}
+
+// Notes: hovering or focusing a noted line shows its note right below the
+// line, starting at the code column so the "?" marks of the next lines stay
+// visible; it flips above the line when the pane has no room below.
+const popover = byId("popover");
+
+function hidePopover() {
+  popover.hidden = true;
+  popover.textContent = "";
+}
+
+function showPopover(row) {
+  const pane = byId("detail-body").getBoundingClientRect();
+  const rowBox = row.getBoundingClientRect();
+  const codeLeft = row.querySelector(".code").getBoundingClientRect().left;
+  const left = Math.max(pane.left + 8, Math.min(codeLeft + 4, pane.right - 260));
+  popover.textContent = "";
+  popover.appendChild(cloneNotes(row));
+  popover.style.width = Math.max(240, Math.min(640, pane.right - left - 8)) + "px";
+  popover.hidden = false;
+  const height = popover.getBoundingClientRect().height;
+  const below = rowBox.bottom + 2;
+  const top = below + height <= Math.min(pane.bottom, window.innerHeight) - 4 ? below : Math.max(pane.top + 4, rowBox.top - height - 2);
+  popover.style.left = left + "px";
+  popover.style.top = top + "px";
+}
+
+function isNotePinned(row) {
+  const next = rowOf(row).nextElementSibling;
+  return Boolean(next) && next.classList.contains("note-row");
+}
+
+function toggleNote(row) {
+  if (isNotePinned(row)) {
+    rowOf(row).nextElementSibling.remove();
+    return;
+  }
+  const noteRow = document.createElement("tr");
+  noteRow.className = "note-row";
+  const cell = document.createElement("td");
+  cell.colSpan = rowOf(row).cells.length;
+  const wrap = document.createElement("div");
+  wrap.className = "note-sticky";
+  wrap.style.setProperty("--scroll-w", row.closest(".scroll").clientWidth + "px");
+  wrap.appendChild(cloneNotes(row));
+  cell.appendChild(wrap);
+  noteRow.appendChild(cell);
+  rowOf(row).after(noteRow);
+  hidePopover();
+}
+
+function noteRowAt(target) {
+  const row = target.closest ? target.closest("#explain-pane .line.has-note") : null;
+  return row && !isNotePinned(row) ? row : null;
+}
+
+function fitMotivation() {
+  const text = byId("why-text");
+  byId("why-more").hidden = text.scrollHeight <= text.clientHeight + 1 && !text.classList.contains("is-expanded");
+}
+
+function toggleMotivation() {
+  const text = byId("why-text");
+  const expanded = text.classList.toggle("is-expanded");
+  byId("why-more").textContent = expanded ? "Show less" : "Read more";
+  byId("why-more").setAttribute("aria-expanded", String(expanded));
+}
+
+function openLightbox(thumb) {
+  const image = thumb.querySelector("img");
+  byId("lightbox-image").src = image.src;
+  byId("lightbox-image").alt = image.alt;
+  byId("lightbox-caption").textContent = image.alt;
+  byId("lightbox").showModal();
+}
+
+// The inline flowchart scales to its pane, but never beyond MAX_FLOW_SCALE,
+// so a small diagram does not turn into giant text.
+// The flowchart shows at its drawn size, shrunk to the column; when that
+// makes its text unreadable it becomes a thumbnail that opens enlarged.
+function fitFlowchart() {
+  const flow = byId("flow");
+  const svg = flow.querySelector("svg");
+  if (!svg) {
+    byId("diagram-open").hidden = true;
+    return;
+  }
+  svg.style.width = Number(svg.getAttribute("width")) * MAX_FLOW_SCALE + "px";
+  if (flow.offsetParent === null) { return; }
+  const scale = svg.getBoundingClientRect().width / Number(svg.getAttribute("width"));
+  const isThumb = scale * FLOW_FONT_PX < MIN_READABLE_PX;
+  flow.classList.toggle("is-thumb", isThumb);
+  byId("diagram-open").hidden = !isThumb;
+}
+
+function openDiagramDialog() {
+  const figure = byId("flow").querySelector(".diagram");
+  if (!figure) { return; }
+  const copy = figure.cloneNode(true);
+  copy.querySelector("svg").setAttribute("style", "");
+  byId("diagram-dialog-slot").textContent = "";
+  byId("diagram-dialog-slot").appendChild(copy);
+  byId("diagram-dialog").showModal();
+}
+
+// Diff layout: split (old left, new right) unless the reader chose unified
+// or the code area is too narrow for two readable columns.
+const MIN_SPLIT_WIDTH = 700;
+const VIEW_KEY = "walkthrough:diff-view";
+const codeView = { preference: readViewPreference() };
+
+function readViewPreference() {
+  try { return window.localStorage.getItem(VIEW_KEY) === "unified" ? "unified" : "split"; } catch { return "split"; }
+}
+
+function chooseCodeView(view) {
+  codeView.preference = view === "unified" ? "unified" : "split";
+  try { window.localStorage.setItem(VIEW_KEY, codeView.preference); } catch { /* Storage can be off; the choice then lasts one visit. */ }
+  applyCodeViews();
+}
+
+function applyCodeViews() {
+  let narrowed = false;
+  ["difflist", "explain-pane"].forEach((id) => {
+    const container = byId(id);
+    const width = container.clientWidth;
+    if (width === 0) { return; }
+    const isSplit = codeView.preference === "split" && wideLayout.matches && width >= MIN_SPLIT_WIDTH;
+    narrowed = narrowed || (codeView.preference === "split" && !isSplit);
+    if (container.classList.contains("split-on") !== isSplit) { switchContainerView(container, isSplit); }
+  });
+  listAll(".view-toggle button").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.getAttribute("data-view") === codeView.preference));
+  });
+  byId("view-note").hidden = !narrowed;
+}
+
+// Moves the pinned line to the matching line of the other table, so a
+// switch keeps the reader's place.
+function switchContainerView(container, isSplit) {
+  const pinned = state.pinnedRow && container.contains(state.pinnedRow) ? state.pinnedRow : null;
+  listAll("tr.note-row", container).forEach((noteRow) => noteRow.remove());
+  container.classList.toggle("split-on", isSplit);
+  if (pinned) {
+    const lines = readRowLines(pinned);
+    const root = pinned.closest("section.file, details.excerpt");
+    const match = findRowByLine(root, lines.newLine || lines.oldLine, !lines.newLine);
+    pinned.classList.remove("pinned");
+    state.pinnedRow = match;
+    if (match) {
+      match.classList.add("pinned");
+      if (state.mode !== "top-down") { showChain(match); }
+    }
+  }
+  if (isLive && container.id === "difflist") { markCommentedRows(server.messages); }
+}
+
+// Modes share one selection, each remembers its scroll position, and every
+// mode change is a history entry, so Back and Forward switch modes.
+const modes = ["top-down", "bottom-up", "review"];
+
+function switchMode(mode, options) {
+  const settings = options || {};
+  const allowed = modes.indexOf(mode) >= 0 && (mode !== "review" || isLive);
+  const chosen = allowed ? mode : modes[0];
+  if (chosen === state.mode) { return; }
+  state.scrollByMode[state.mode] = window.scrollY;
+  rememberPane();
+  // A hover scheduled in the old mode must not fire into the new one.
+  cancelHover();
+  state.mode = chosen;
+  document.body.setAttribute("data-mode", chosen);
+  listAll(".tabs button").forEach((button) => {
+    const isSelected = button.getAttribute("data-mode") === chosen;
+    button.setAttribute("aria-selected", String(isSelected));
+    button.setAttribute("tabindex", isSelected ? "0" : "-1");
+  });
+  if (window.location.hash.slice(1) !== chosen) {
+    window.history[settings.push ? "pushState" : "replaceState"](null, "", "#" + chosen);
+  }
+  hidePopover();
+  carrySelection(chosen);
+  if (!settings.keepScroll) { window.scrollTo(0, state.scrollByMode[chosen] || 0); }
+  measureTopbar();
+}
+
+function carrySelection(mode) {
+  document.body.classList.remove("sheet-open");
+  applyPinnedLayout();
+  if (mode === "top-down") {
+    state.restorePane = state.restorePane || Boolean(state.paneMemory && state.paneMemory.key === selectionKey(state.pinned));
+    state.lastAppliedKey = "";
+    showSelection(state.pinned);
+    return;
+  }
+  showDiffBack();
+  showChain(state.pinnedRow);
+  document.body.classList.toggle("sheet-open", Boolean(state.pinnedRow) && !wideLayout.matches);
+  updateCloseButton();
+}
+
+// Pins survive a reload of the same page in the same tab.
+function saveState() {
+  const row = state.pinnedRow;
+  const record = {
+    version: document.body.getAttribute("data-generated"),
+    pinned: state.pinned,
+    paneMemory: state.paneMemory,
+    scrollY: window.scrollY,
+    row: row ? { path: row.closest("section.file").getAttribute("data-path"), line: readRowLines(row).newLine, oldLine: readRowLines(row).oldLine } : null,
+  };
+  try { window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(record)); } catch { /* Storage can be off; pins then last one visit. */ }
+}
+
+// A record from an older render of the page is ignored, so a re-rendered
+// walkthrough opens on the overview.
+function readSavedState() {
+  try {
+    const record = JSON.parse(window.sessionStorage.getItem(STORAGE_KEY) || "null");
+    return record && record.version === document.body.getAttribute("data-generated") ? record : null;
+  } catch { return null; }
+}
+
+function restoreRow(record) {
+  const section = findFileSection(record.row.path);
+  const row = section ? findRowByLine(section, record.row.line || record.row.oldLine, !record.row.line) : null;
+  if (!row) { return; }
+  expandFile(section);
+  revealRow(row);
+  if (state.mode !== "top-down") {
+    pinRow(row, true);
+  } else {
+    state.pinnedRow = row;
+    row.classList.add("pinned");
+  }
+}
+
+function restoreState(record) {
+  if (!record || (!record.pinned && !record.row)) { return; }
+  if (record.row) { restoreRow(record); }
+  state.paneMemory = record.paneMemory && record.paneMemory.closed ? record.paneMemory : null;
+  const pinned = record.pinned && record.pinned.kind === "point" && listIdeaIds().indexOf(record.pinned.id) >= 0 ? record.pinned : null;
+  if (pinned && state.mode === "top-down") {
+    state.restorePane = true;
+    pinSelection(pinned);
+    byId("restore-note").hidden = false;
+    window.setTimeout(() => { byId("restore-note").hidden = true; }, 6000);
+  } else if (pinned) {
+    state.pinned = pinned;
+  }
+  window.requestAnimationFrame(() => window.scrollTo(0, record.scrollY || 0));
+}
+
+function handleTabKey(event) {
+  const tabs = listAll(".tabs button").filter((button) => button.offsetParent !== null);
+  const index = tabs.indexOf(event.target);
+  if (index < 0 || (event.key !== "ArrowRight" && event.key !== "ArrowLeft")) { return; }
+  event.preventDefault();
+  const next = tabs[(index + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+  next.focus();
+  switchMode(next.getAttribute("data-mode"), { push: true });
+}
+
+function handleEscape() {
+  hidePopover();
+  if (byId("ask").hidden === false && document.activeElement && document.activeElement.closest("#ask")) { setAskOpen(false); return; }
+  if (state.mode === "top-down") { clearSelection(); } else { pinRow(null); }
+  document.body.classList.remove("sheet-open");
+  updateCloseButton();
+}
+
+function handleKeydown(event) {
+  if (event.target.closest(".tabs")) { handleTabKey(event); return; }
+  if (event.key === "Escape" && !document.querySelector("dialog[open]") && !event.target.closest("textarea")) {
+    handleEscape();
+    return;
+  }
+  if (isIdeaKey(event)) {
+    event.preventDefault();
+    stepIdea(event.key === "j" ? 1 : -1);
+    return;
+  }
+  if ((event.key === "Enter" || event.key === " ") && !event.target.closest("textarea, button, summary, input, a")) {
+    handleActivationKey(event);
+  }
+  if ((event.key === "ArrowDown" || event.key === "ArrowUp") && event.target.closest("#difflist .line")) {
+    moveRowFocus(event);
+  }
+}
+
+// j and k walk the ideas in the overview, like next and previous item in
+// a mail reader; the arrow keys stay with lines and scrolling.
+function isIdeaKey(event) {
+  if (event.key !== "j" && event.key !== "k") { return false; }
+  if (event.ctrlKey || event.metaKey || event.altKey || state.mode !== "top-down") { return false; }
+  if (document.querySelector("dialog[open]") || event.target.closest("textarea, input, select, [contenteditable]")) { return false; }
+  return Boolean(state.pinned) || event.key === "j";
+}
+
+function handleActivationKey(event) {
+  const target = event.target;
+  if (target.closest(".diagram-node[data-point]")) {
+    event.preventDefault();
+    handleSelectableClick({ target: target, detail: 0, preventDefault: () => {} });
+  } else if (target.closest("#explain-pane .line.has-note")) {
+    event.preventDefault();
+    toggleNote(target.closest(".line"));
+  } else if (target.closest("#difflist .line")) {
+    event.preventDefault();
+    handleDiffClick({ target: target });
+  }
+}
+
+// Up and Down walk the lines of one table; in a split table they stay on
+// the side the focus is on.
+function moveRowFocus(event) {
+  const row = event.target.closest(".line");
+  const side = row.classList.contains("old") ? ".old" : row.classList.contains("new") ? ".new" : "";
+  const rows = listAll(".line" + side, row.closest("table")).filter((candidate) => candidate.offsetParent !== null);
+  const next = rows[rows.indexOf(row) + (event.key === "ArrowDown" ? 1 : -1)];
+  if (!next) { return; }
+  event.preventDefault();
+  if (!next.hasAttribute("tabindex")) { next.setAttribute("tabindex", "-1"); }
+  next.focus();
+}
+
+function handleFocusIn(event) {
+  const target = event.target;
+  if (!target.closest) { return; }
+  if (state.mode === "top-down") {
+    if (target.matches("#explain-pane .line.has-note")) {
+      showPopover(target);
+      return;
+    }
+    const selection = state.pinned || state.quietFocus ? null : readSelectable(target);
+    lightLinked(selection ? selection.id : "");
+  } else if (isCodeRow(target)) {
+    showChain(target);
+  }
+}
+
+function handleFocusOut(event) {
+  if (event.target.matches && event.target.matches("#explain-pane .line.has-note")) { hidePopover(); }
+}
+
+function handleClick(event) {
+  if (event.target.closest("[data-close]")) { event.target.closest("dialog").close(); return; }
+  if (event.target.closest(".thumb")) { openLightbox(event.target.closest(".thumb")); return; }
+  const tab = event.target.closest(".tabs button");
+  if (tab) {
+    const mode = tab.getAttribute("data-mode");
+    // The Overview tab also leads back from an idea to the overview.
+    if (mode === "top-down" && state.mode === "top-down" && state.pinned) { clearSelection(); return; }
+    switchMode(mode, { push: true });
+    return;
+  }
+  if (event.target.closest("#detail-close")) { handleEscape(); return; }
+  if (event.target.closest(".view-toggle button")) { chooseCodeView(event.target.closest("button").getAttribute("data-view")); return; }
+  if (event.target.closest("#diff-back-button")) { returnFromFullDiff(); return; }
+  if (event.target.closest("#flow.is-thumb .diagram")) { openDiagramDialog(); return; }
+  if (handleReadingClick(event) || handleSelectableClick(event)) { return; }
+  if (state.mode !== "top-down" && handleDiffClick(event)) { return; }
+  const noteRow = event.target.closest("#explain-pane .line.has-note");
+  if (noteRow) { toggleNote(noteRow); }
+}
+
+function handleMouseOver(event) {
+  if (state.mode !== "top-down" || !event.target.closest) { return; }
+  const row = noteRowAt(event.target);
+  if (row) { showPopover(row); } else if (!event.target.closest("#popover")) { hidePopover(); }
+}
+
+// Typing: Ask and Review talk to the local server; a page opened from a
+// file hides both, and a server that goes away is reported and stays so.
+const server = { alive: true, pollTimer: 0, lastThreadText: "", firstVersion: null, messages: [], scrollAsk: false, seenReplies: null, staleDismissed: false };
+
+function readSelection() {
+  if (state.mode === "top-down") {
+    return state.pinned ? { path: null, line: null, oldLine: null, step: null, point: state.pinned.id } : null;
+  }
+  const row = state.pinnedRow;
+  if (!row) { return null; }
+  const lines = readRowLines(row);
+  const steps = splitWords(row.getAttribute("data-steps"));
+  const points = splitWords(row.getAttribute("data-points"));
+  return {
+    path: row.closest("section.file").getAttribute("data-path"),
+    line: lines.newLine ? Number(lines.newLine) : null,
+    oldLine: lines.newLine ? null : Number(lines.oldLine),
+    step: steps.length ? Number(steps[0]) : null,
+    point: points.length === 1 ? points[0] : null,
+  };
+}
+
+function describeTarget(target) {
+  if (!target) { return ""; }
+  const parts = [];
+  const oldLine = target.old_line || target.oldLine;
+  if (target.path) { parts.push(target.path + (target.line ? ":" + target.line : oldLine ? " deleted line " + oldLine : "")); }
+  if (target.step) { parts.push("step " + target.step); }
+  const idea = target.point && listIdeaIds().indexOf(target.point) >= 0 ? readIdeaName(target.point) : null;
+  if (idea) { parts.push("idea " + idea.key + ": " + idea.title); }
+  return parts.join(" / ");
+}
+
+function describeAskContext() {
+  const label = describeTarget(readSelection());
+  byId("ask-context").textContent = "About: " + (label || "the whole change. Open an idea or click a line to narrow the question.");
+}
+
+function describeReviewTarget() {
+  byId("review-location").textContent = state.pinnedRow ? describeRow(state.pinnedRow) : "Click a line to comment on it.";
+  updateSendButtons();
+}
+
+function updateSendButtons() {
+  byId("ask-send").disabled = !server.alive || !byId("ask-text").value.trim();
+  byId("review-add").disabled = !server.alive || !state.pinnedRow || !byId("review-text").value.trim();
+  byId("review-finish").disabled = !server.alive;
+}
+
+function postJson(path, payload) {
+  return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
+    .then((response) => {
+      if (!response.ok) { throw new Error("HTTP " + response.status); }
+      return response.json();
+    });
+}
+
+function sendMessage(kind, textarea, stateElement) {
+  const text = textarea.value.trim();
+  const selection = readSelection() || {};
+  if (!text || !server.alive) { return; }
+  postJson("/messages", {
+    kind: kind, text: text, path: selection.path || null, line: selection.line || null,
+    old_line: selection.oldLine || null, step: selection.step || null, point: selection.point || null,
+  }).then(() => {
+    textarea.value = "";
+    stateElement.textContent = kind === "comment" ? "Comment added. Claude receives it when you finish the review." : "";
+    server.scrollAsk = kind === "question";
+    updateSendButtons();
+    refreshThread();
+  }).catch(reportServerGone);
+}
+
+function countPendingComments() {
+  return server.messages.filter((message) => message.kind === "comment" && message.pending).length;
+}
+
+function finishReview() {
+  const count = countPendingComments();
+  postJson("/finish", {}).then(() => {
+    byId("review-confirm").hidden = true;
+    byId("review-state").textContent = count
+      ? "Review sent: " + count + (count === 1 ? " comment" : " comments") + ". Replies appear under each comment."
+      : "Approval sent to Claude.";
+    refreshThread();
+  }).catch(reportServerGone);
+}
+
+function requestFinish() {
+  if (countPendingComments()) {
+    finishReview();
+    return;
+  }
+  byId("review-confirm").hidden = false;
+  byId("review-approve").focus();
+}
+
+function buildMessageElement(message) {
+  const element = document.createElement("div");
+  element.className = "message";
+  const where = document.createElement("p");
+  where.className = "where";
+  where.appendChild(document.createTextNode(describeTarget(message) || "the whole change"));
+  if (message.kind === "comment" && message.pending && server.alive) {
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "link-button";
+    remove.textContent = "Delete";
+    remove.addEventListener("click", () => postJson("/retract", { id: message.id }).then(refreshThread).catch(reportServerGone));
+    where.appendChild(remove);
+  }
+  if (message.kind === "comment" && message.path) {
+    const jump = document.createElement("button");
+    jump.type = "button";
+    jump.className = "link-button";
+    jump.textContent = "Go to line";
+    jump.addEventListener("click", () => openInFullDiff(message.path, message.line || message.old_line, !message.line));
+    where.appendChild(jump);
+  }
+  const text = document.createElement("p");
+  text.className = "text";
+  text.textContent = message.text;
+  element.appendChild(where);
+  element.appendChild(text);
+  element.appendChild(buildReplyElement(message));
+  return element;
+}
+
+function buildReplyElement(message) {
+  if (message.reply_html !== null) {
+    const reply = document.createElement("div");
+    reply.className = "reply prose";
+    // The server renders replies from markdown and escapes everything else.
+    reply.innerHTML = message.reply_html;
+    return reply;
+  }
+  const status = document.createElement("p");
+  status.className = "state";
+  status.textContent = !server.alive ? "No reply: the local server has stopped."
+    : message.pending ? "Sent when you finish the review." : "Waiting for Claude...";
+  return status;
+}
+
+function insertCommentRow(row, message) {
+  const tableRow = rowOf(row);
+  const anchor = tableRow.nextElementSibling && tableRow.nextElementSibling.classList.contains("note-row") ? tableRow.nextElementSibling : tableRow;
+  const commentRow = document.createElement("tr");
+  commentRow.className = "comment-row";
+  const cell = document.createElement("td");
+  cell.colSpan = tableRow.cells.length;
+  const box = document.createElement("div");
+  box.className = "comment-inline";
+  box.style.setProperty("--scroll-w", row.closest(".scroll").clientWidth + "px");
+  const label = document.createElement("strong");
+  label.textContent = "Your comment";
+  box.appendChild(label);
+  box.appendChild(document.createTextNode(message.text));
+  cell.appendChild(box);
+  commentRow.appendChild(cell);
+  anchor.after(commentRow);
+}
+
+function markCommentedRows(messages) {
+  listAll("#difflist .line.commented").forEach((row) => row.classList.remove("commented"));
+  listAll("#difflist tr.comment-row").forEach((row) => row.remove());
+  messages.forEach((message) => {
+    if (message.kind !== "comment" || !message.path || !(message.line || message.old_line)) { return; }
+    const section = findFileSection(message.path);
+    const row = section ? findRowByLine(section, message.line || message.old_line, !message.line) : null;
+    if (row) {
+      row.classList.add("commented");
+      insertCommentRow(row, message);
+    }
+  });
+}
+
+function showThread(messages) {
+  const askThread = byId("ask-thread");
+  const reviewThread = byId("review-thread");
+  const ask = byId("ask");
+  const keepAskScroll = ask.scrollTop;
+  askThread.textContent = "";
+  reviewThread.textContent = "";
+  messages.forEach((message) => {
+    (message.kind === "comment" ? reviewThread : askThread).appendChild(buildMessageElement(message));
+  });
+  if (server.scrollAsk) {
+    ask.scrollTop = ask.scrollHeight;
+    server.scrollAsk = false;
+  } else {
+    ask.scrollTop = keepAskScroll;
+  }
+  markCommentedRows(messages);
+}
+
+function noteUnreadReplies(messages) {
+  const replied = messages.filter((message) => message.kind === "question" && message.reply_html !== null).length;
+  if (server.seenReplies !== null && replied > server.seenReplies && byId("ask").hidden) { byId("ask-unread").hidden = false; }
+  server.seenReplies = replied;
+}
+
+function refreshThread() {
+  if (!server.alive) { return; }
+  fetch("/thread").then((response) => response.text()).then((text) => {
+    const thread = JSON.parse(text);
+    if (server.firstVersion === null) { server.firstVersion = thread.page_version; }
+    if (thread.page_version !== server.firstVersion && !server.staleDismissed) { byId("stale-banner").hidden = false; }
+    if (text === server.lastThreadText) { return; }
+    server.lastThreadText = text;
+    server.messages = thread.messages;
+    noteUnreadReplies(thread.messages);
+    showThread(thread.messages);
+  }).catch(reportServerGone);
+}
+
+function reportServerGone() {
+  if (!server.alive) { return; }
+  server.alive = false;
+  window.clearInterval(server.pollTimer);
+  const banner = byId("server-banner");
+  banner.textContent = "The local server has stopped, so Ask and Review are off. Everything else on this page still works.";
+  banner.hidden = false;
+  window.setTimeout(() => { banner.hidden = true; }, 8000);
+  byId("server-status").hidden = false;
+  byId("ask-state").textContent = "The local server has stopped.";
+  byId("review-state").textContent = "The local server has stopped.";
+  showThread(server.messages);
+  updateSendButtons();
+  measureTopbar();
+}
+
+function describeAskSnippet() {
+  if (state.mode !== "top-down" && state.pinnedRow) {
+    return describeRow(state.pinnedRow) + "\n" + state.pinnedRow.querySelector(".code").textContent.trim();
+  }
+  const open = listShownExcerpts().filter((excerpt) => excerpt.open)[0];
+  if (state.mode === "top-down" && state.pinned && open) {
+    return open.getAttribute("data-path") + " L" + open.getAttribute("data-start") + "-" + open.getAttribute("data-end");
+  }
+  return "";
+}
+
+function setAskOpen(isOpen) {
+  const body = byId("detail-body");
+  if (isOpen && !document.body.classList.contains("ask-open")) { state.paneScrollBeforeAsk = body.scrollTop; }
+  const snippet = byId("ask-snippet");
+  snippet.textContent = isOpen ? describeAskSnippet() : "";
+  snippet.hidden = !snippet.textContent;
+  byId("ask").hidden = !isOpen;
+  document.body.classList.toggle("ask-open", isOpen);
+  byId("pane-tab-ask").setAttribute("aria-selected", String(isOpen));
+  byId("pane-tab-explain").setAttribute("aria-selected", String(!isOpen));
+  if (isOpen) {
+    byId("ask-unread").hidden = true;
+    byId("ask-text").focus({ preventScroll: true });
+    if (!wideLayout.matches) { document.body.classList.add("sheet-open"); }
+  } else if (typeof state.paneScrollBeforeAsk === "number") {
+    const top = state.paneScrollBeforeAsk;
+    window.requestAnimationFrame(() => { body.scrollTop = top; });
+  }
+}
+
+function startTyping() {
+  document.body.classList.add("live");
+  const sendQuestion = () => sendMessage("question", byId("ask-text"), byId("ask-state"));
+  const addComment = () => { if (state.pinnedRow) { sendMessage("comment", byId("review-text"), byId("review-state")); } };
+  byId("ask-send").addEventListener("click", sendQuestion);
+  byId("review-add").addEventListener("click", addComment);
+  byId("review-finish").addEventListener("click", requestFinish);
+  byId("review-approve").addEventListener("click", finishReview);
+  byId("review-cancel").addEventListener("click", () => { byId("review-confirm").hidden = true; });
+  byId("pane-tab-ask").addEventListener("click", () => setAskOpen(true));
+  byId("pane-tab-explain").addEventListener("click", () => setAskOpen(false));
+  [["ask-text", sendQuestion], ["review-text", addComment]].forEach((pair) => {
+    byId(pair[0]).addEventListener("input", updateSendButtons);
+    byId(pair[0]).addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { pair[1](); }
+    });
+  });
+  byId("stale-reload").addEventListener("click", () => window.location.reload());
+  byId("stale-dismiss").addEventListener("click", () => { server.staleDismissed = true; byId("stale-banner").hidden = true; });
+  refreshThread();
+  server.pollTimer = window.setInterval(refreshThread, 3000);
+}
+
+function start() {
+  measureTopbar();
+  new ResizeObserver(measureTopbar).observe(byId("topbar"));
+  document.addEventListener("pointermove", handlePointerMove);
+  document.addEventListener("click", handleClick);
+  document.addEventListener("keydown", handleKeydown);
+  document.addEventListener("focusin", handleFocusIn);
+  document.addEventListener("focusout", handleFocusOut);
+  document.addEventListener("mouseover", handleMouseOver);
+  document.documentElement.addEventListener("mouseleave", () => { if (state.mode === "top-down") { lightLinked(""); } });
+  byId("detail-body").addEventListener("scroll", hidePopover);
+  byId("why-more").addEventListener("click", toggleMotivation);
+  byId("diagram-open").addEventListener("click", openDiagramDialog);
+  byId("wrap-toggle").addEventListener("change", (event) => document.body.classList.toggle("wrap-lines", event.target.checked));
+  window.addEventListener("resize", () => { fitMotivation(); fitFlowchart(); });
+  new ResizeObserver(fitFlowchart).observe(byId("overview"));
+  const viewObserver = new ResizeObserver(() => window.requestAnimationFrame(applyCodeViews));
+  viewObserver.observe(byId("difflist"));
+  viewObserver.observe(byId("detail-body"));
+  window.addEventListener("pagehide", () => { rememberPane(); saveState(); });
+  document.addEventListener("toggle", (event) => {
+    if (event.target.matches && event.target.matches("details.excerpt")) { rememberPane(); }
+  }, true);
+  byId("detail-body").addEventListener("scroll", () => { if (state.paneMemory && state.pinned && state.mode === "top-down") { state.paneMemory.scrollTop = byId("detail-body").scrollTop; } });
+  window.addEventListener("hashchange", () => switchMode(window.location.hash.slice(1)));
+  wideLayout.addEventListener("change", () => { document.body.classList.remove("sheet-open"); applyPinnedLayout(); applyCodeViews(); });
+  fitFlowchart();
+  const saved = readSavedState();
+  switchMode(window.location.hash.slice(1) || "top-down");
+  applyCodeViews();
+  restoreState(saved);
+  fitMotivation();
+  if (isLive) { startTyping(); }
+  describeAskContext();
+  describeReviewTarget();
+}
+
+start();
+</script>
+</body>
+</html>
