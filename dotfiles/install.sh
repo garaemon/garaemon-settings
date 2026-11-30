@@ -36,17 +36,17 @@ fi
 #   2. Update CHEZMOI_VERSION below.
 #   3. Update each entry in CHEZMOI_CHECKSUMS with the matching sha256
 #      from the official chezmoi_<version>_checksums.txt for that release.
-readonly CHEZMOI_VERSION="2.74.1"
+readonly CHEZMOI_VERSION="2.74.2"
 
 # Pinned sha256 checksums of the chezmoi release tarballs, keyed by
 # os_arch. Embedded here rather than fetched alongside the binary so that
 # a compromised release artifact (or a network MITM that swaps both files)
 # cannot match itself. Requires bash 4+ for associative arrays.
 declare -rA CHEZMOI_CHECKSUMS=(
-    [darwin_amd64]="b2229c6ff9eb7d1f10d098aac94241da652dd7df989c7ef35df6777dbe00d397"  # pragma: allowlist secret
-    [darwin_arm64]="fbc7b86c7b36eb0448e2a99a616b6d32f022d1f3895076ad44f4c5d65a77fe60"  # pragma: allowlist secret
-    [linux_amd64]="ae01c66b1a6dbf563667c63fbbd9986b3cfa3c98dd266ddee732f63e8af2e9d1"  # pragma: allowlist secret
-    [linux_arm64]="8c62619c4303770342e7c7e75d168b6cc6efee4ad5e4b994980de7cf794d68e2"  # pragma: allowlist secret
+    [darwin_amd64]="26c75a1519bde46306a0d4232dcba3223c76683c0162b70438fc2775702dda05"  # pragma: allowlist secret
+    [darwin_arm64]="fa14debabd557a9bb88a35c2950be6f5a8adf12e1c8cc26a9e0ee62fe0bdef2b"  # pragma: allowlist secret
+    [linux_amd64]="5f2024119a1860f18f2243b892dd43a79f0fefe2ebef9786ee143f4d5fd69ccb"  # pragma: allowlist secret
+    [linux_arm64]="bb1521dd02aff3967d61937213110e79ddd6e181e0856cf51e80dba01fda245f"  # pragma: allowlist secret
 )
 
 # Pinned mise release, used only when tool installation is requested via
