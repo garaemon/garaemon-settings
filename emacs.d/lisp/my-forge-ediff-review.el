@@ -39,10 +39,11 @@
 ;;   3. `my-forge-ediff-review-list-comments' shows pending comments.
 ;;   4. `my-forge-ediff-review-submit' POSTs them all as one review via
 ;;      ghub against /repos/<owner>/<repo>/pulls/<num>/reviews.
-;;   5. `my-forge-ediff-review-show-conversation' shows the PR description
+;;   5. The conversation pane above the diff shows the PR description
 ;;      followed by its discussion comments -- GitHub's Conversation tab.
-;;      It opens from forge's local database and refreshes over GraphQL,
-;;      so it is readable offline and current when online.
+;;      It opens with the review, toggles on `D', reads forge's local
+;;      database first and refreshes over GraphQL, so it is readable
+;;      offline and current when online.
 
 ;;; Code:
 
@@ -201,6 +202,8 @@ launches multi-file ediff between PR base and head."
        (oref pullreq number))
       (my-forge-ediff-review--install-sidebar-hooks)
       (my-forge-ediff-review--fetch-existing-threads)
+      (my-forge-ediff-review--fetch-conversation)
+      (my-forge-ediff-review--fetch-reviews)
       (my-magit-ediff-all-compare diff-base head-rev))))
 
 (defun my-forge-ediff-review--resolve-host (repo)
@@ -433,14 +436,54 @@ top of a discussion they are part-way through."
       (setq buffer-read-only t))
     buf))
 
-(defun my-forge-ediff-review-show-conversation ()
-  "Show the PR's description and discussion comments in a markdown buffer.
-Available from the revision buffers and the sidebar on `D'.  The buffer
-opens at once with the comments forge already cached locally and is
-refreshed from GitHub in the background; `g' refetches, `q' buries it."
+(defcustom my-forge-ediff-review-conversation-pane-on-start t
+  "When non-nil, open the conversation pane as soon as a review starts.
+`D' toggles the pane during a review either way."
+  :type 'boolean
+  :group 'my-forge-ediff-review)
+
+(defcustom my-forge-ediff-review-conversation-pane-height 0.25
+  "Height of the conversation pane, as a fraction of the frame height."
+  :type 'number
+  :group 'my-forge-ediff-review)
+
+(defun my-forge-ediff-review--show-conversation-pane ()
+  "Display the conversation in a side window above the diff and return it.
+The window is not selected, so focus stays where the reviewer was."
+  (display-buffer-in-side-window
+   (my-forge-ediff-review--render-conversation)
+   `((side . top)
+     (slot . 0)
+     (window-height . ,my-forge-ediff-review-conversation-pane-height)
+     (window-parameters . ((no-delete-other-windows . t))))))
+
+(defun my-forge-ediff-review--show-conversation-on-start ()
+  "Open the conversation pane when a review starts, if configured to."
+  (when my-forge-ediff-review-conversation-pane-on-start
+    (my-forge-ediff-review--show-conversation-pane)))
+
+(defun my-forge-ediff-review-toggle-conversation ()
+  "Show or hide the conversation pane above the diff.
+Bound to `D' in the revision buffers and the sidebar.  Showing the pane
+also refetches the conversation and reviews from GitHub."
   (interactive)
   (my-forge-ediff-review--ensure-session)
-  (pop-to-buffer (my-forge-ediff-review--render-conversation))
+  (let ((window (get-buffer-window
+                 my-forge-ediff-review--conversation-buffer-name)))
+    (if (window-live-p window)
+        (delete-window window)
+      (my-forge-ediff-review--show-conversation-pane)
+      (my-forge-ediff-review--fetch-conversation)
+      (my-forge-ediff-review--fetch-reviews))))
+
+(defun my-forge-ediff-review-show-conversation ()
+  "Show the conversation pane, select it, and refetch it from GitHub.
+Bound to `g' in the conversation buffer.  The pane opens at once with
+the comments forge already cached locally and is refreshed in the
+background."
+  (interactive)
+  (my-forge-ediff-review--ensure-session)
+  (select-window (my-forge-ediff-review--show-conversation-pane))
   (my-forge-ediff-review--fetch-conversation)
   (my-forge-ediff-review--fetch-reviews))
 
@@ -769,7 +812,7 @@ file/rev locals set by `my-magit-ediff--create-revision-buffer'."
       (define-key map (kbd "r") #'my-forge-ediff-review-reply-to-comment)
       (define-key map (kbd "R") #'my-forge-ediff-review-toggle-resolved)
       (define-key map (kbd "d") #'my-forge-ediff-review-toggle-reviewed)
-      (define-key map (kbd "D") #'my-forge-ediff-review-show-conversation)
+      (define-key map (kbd "D") #'my-forge-ediff-review-toggle-conversation)
       (define-key map (kbd "c") #'my-forge-ediff-review-toggle-cards)
       (define-key map (kbd "g") #'my-forge-ediff-review-refresh)
       (define-key map (kbd "o") #'my-forge-ediff-review-open-at-github)
@@ -1292,7 +1335,7 @@ C-c C-c submits, C-c C-k cancels. HTML comments are stripped. -->\n\n"
     (define-key map (kbd "RET") #'my-forge-ediff-review-sidebar-open)
     (define-key map (kbd "<mouse-1>") #'my-forge-ediff-review-sidebar-open)
     (define-key map (kbd "d") #'my-forge-ediff-review-sidebar-toggle-reviewed)
-    (define-key map (kbd "D") #'my-forge-ediff-review-show-conversation)
+    (define-key map (kbd "D") #'my-forge-ediff-review-toggle-conversation)
     (define-key map (kbd "g") #'my-forge-ediff-review-refresh)
     (define-key map (kbd "o") #'my-forge-ediff-review-open-at-github)
     (define-key map (kbd "n") #'next-line)
@@ -1383,7 +1426,7 @@ looks unchanged for a PR whose range is empty."
             ;; One line; the sidebar's `truncate-lines' clips a long title
             ;; at the window edge, which is fine here.
             (insert (propertize title 'face 'bold) "\n")))
-        (insert (propertize "D: conversation\n\n" 'face 'shadow))
+        (insert (propertize "D: toggle conversation\n\n" 'face 'shadow))
         (dolist (file my-magit-ediff--files)
           (my-forge-ediff-review--insert-sidebar-file
            file (= index current)
@@ -1453,18 +1496,27 @@ commit in a `magit-show-commit' buffer."
     (when (window-live-p window)
       (select-window window))))
 
-(defun my-forge-ediff-review--on-cleanup ()
-  "Tear down the sidebar and review session when the engine cleans up."
-  (let ((buffer (get-buffer my-forge-ediff-review--sidebar-name)))
+(defun my-forge-ediff-review--kill-buffer-and-window (name)
+  "Delete the window showing the buffer called NAME, then kill the buffer."
+  (let ((buffer (get-buffer name)))
     (when (buffer-live-p buffer)
       (let ((window (get-buffer-window buffer)))
         (when (window-live-p window)
           (ignore-errors (delete-window window))))
-      (kill-buffer buffer)))
+      (kill-buffer buffer))))
+
+(defun my-forge-ediff-review--on-cleanup ()
+  "Tear down the side windows and review session when the engine cleans up."
+  (my-forge-ediff-review--kill-buffer-and-window
+   my-forge-ediff-review--sidebar-name)
+  (my-forge-ediff-review--kill-buffer-and-window
+   my-forge-ediff-review--conversation-buffer-name)
   (setq my-magit-ediff-navigation-function
         #'my-magit-ediff--prompt-navigation)
   (remove-hook 'my-magit-ediff-start-hook
                #'my-forge-ediff-review--show-sidebar)
+  (remove-hook 'my-magit-ediff-start-hook
+               #'my-forge-ediff-review--show-conversation-on-start)
   (remove-hook 'my-magit-ediff-cleanup-hook
                #'my-forge-ediff-review--on-cleanup)
   (setq my-forge-ediff-review--session nil))
@@ -1475,6 +1527,8 @@ commit in a `magit-show-commit' buffer."
         #'my-forge-ediff-review--navigation)
   (add-hook 'my-magit-ediff-start-hook
             #'my-forge-ediff-review--show-sidebar)
+  (add-hook 'my-magit-ediff-start-hook
+            #'my-forge-ediff-review--show-conversation-on-start)
   (add-hook 'my-magit-ediff-cleanup-hook
             #'my-forge-ediff-review--on-cleanup))
 

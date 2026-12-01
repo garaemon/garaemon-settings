@@ -253,6 +253,18 @@ on its own line rather than split."
           (push cur out))))
     (nreverse out)))
 
+(defun my-forge-ediff-review-model--card-row (content inner)
+  "Return one bordered card row holding CONTENT padded to INNER columns.
+The padding and the space before the right border carry one shared
+`display' stretch that ends at a fixed column.  GUI fonts draw emoji
+wider than `string-width' reports, and the stretch absorbs that excess,
+so the border still lines up.  The characters equal plain padding."
+  (let* ((padded (my-forge-ediff-review-model--pad content inner))
+         (filler (concat (substring padded (length content)) " ")))
+    (concat "│ " content
+            (propertize filler 'display `(space :align-to ,(+ inner 3)))
+            "│")))
+
 (defun my-forge-ediff-review-model--card-summary (glyph header body)
   "Return a one-line summary string for a collapsed card.
 Combines GLYPH, HEADER and the first non-empty line of BODY.  When BODY
@@ -302,12 +314,9 @@ box, so line-number safety is unchanged either way."
        #'identity
        (append
         (list (concat "╭" rule "╮")
-              (concat "│ " (my-forge-ediff-review-model--pad header-line inner)
-                      " │")
+              (my-forge-ediff-review-model--card-row header-line inner)
               (concat "├" rule "┤"))
-        (mapcar (lambda (l)
-                  (concat "│ " (my-forge-ediff-review-model--pad l inner)
-                          " │"))
+        (mapcar (lambda (l) (my-forge-ediff-review-model--card-row l inner))
                 lines)
         (list (concat "╰" rule "╯")))
        "\n"))))

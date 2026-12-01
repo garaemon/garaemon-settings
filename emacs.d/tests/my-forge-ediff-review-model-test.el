@@ -852,6 +852,24 @@ LOCATION is an alist providing the thread-level `path', `line',
          (widths (mapcar #'string-width (split-string card "\n"))))
     (should (apply #'= widths))))
 
+(ert-deftest review-model-card-should-pin-the-right-border-to-a-column ()
+  "GUI fonts draw emoji wider than `string-width' reports.
+The space before each right border stretches to a fixed column, so the
+border lines up whatever the content actually measures on screen."
+  (let* ((card (my-forge-ediff-review-model-format-card
+                "◈" "alice"
+                (my-forge-ediff-review-model-append-reactions
+                 "Looks good."
+                 (list (cons "\N{THUMBS UP SIGN}" 3)))
+                30 nil))
+         (bordered-rows (seq-filter (lambda (row) (string-prefix-p "│" row))
+                                    (split-string card "\n"))))
+    (should (seq-every-p
+             (lambda (row)
+               (equal '(space :align-to 33)
+                      (get-text-property (- (length row) 2) 'display row)))
+             bordered-rows))))
+
 (ert-deftest review-model-conversation-nodes-should-carry-reactions ()
   (let ((posts (my-forge-ediff-review-model-parse-conversation-nodes
                 (list (append '((body . "hi") (author (login . "alice")))
