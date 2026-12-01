@@ -18,7 +18,7 @@ def require_text(container: Mapping[str, Any], key: str, where: str) -> None:
 
 
 def require_short_text(container: Mapping[str, Any], key: str, where: str, limit: int) -> None:
-    """Raise ValueError unless container[key] is a non-blank string of at most limit characters."""
+    """Raise ValueError unless container[key] is non-blank text within limit chars."""
     require_text(container, key, where)
     if len(container[key]) > limit:
         raise ValueError(f'{where}: "{key}" must be at most {limit} characters')

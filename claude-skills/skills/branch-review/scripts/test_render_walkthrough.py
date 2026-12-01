@@ -137,7 +137,7 @@ def build_reference(
 
 
 def list_covered_texts(start_line: int, end_line: int) -> list[str]:
-    """Return the text of every line of SAMPLE_DIFF that an excerpt of the range covers."""
+    """Return the text of each SAMPLE_DIFF line that an excerpt of the range shows."""
     annotated = annotate_lines(parse_unified_diff(SAMPLE_DIFF), [build_reference(start_line, end_line)])
     return [entry.line.text for entry in annotated if entry.step_numbers]
 
@@ -771,7 +771,7 @@ class ReadRangeSnapshotTest(GitRepositoryTestCase):
 
 
 class SpecialPathTest(unittest.TestCase):
-    """Build a repository whose head adds files with unusual names and changes a mode."""
+    """Build a repository whose head adds oddly named files and changes a mode."""
 
     NON_ASCII_PATH = "caf\u00e9.py"
     QUOTED_PATH = 'say"hi".py'

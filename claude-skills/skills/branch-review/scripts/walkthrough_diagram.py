@@ -14,8 +14,10 @@ The author places every node on a grid, so no layout engine is needed:
 
 Edges run along the gaps between the grid cells ("channels"), so an edge
 never crosses a node, and a gap widens until the label written in it fits.
-Two nodes share at most one edge, in either direction, because a second edge
-would take the same channel and be drawn over the first.
+Validation rejects a diagram whose edges would be drawn over each other: a
+second edge between the same two nodes, in either direction, or two edges of
+unrelated nodes that run along the same stretch of a gap. Edges that share a
+node may share a trunk.
 Strokes, text and arrowheads use currentColor; the page stylesheet colors a
 node through its tone class.
 """
@@ -249,6 +251,46 @@ def validate_diagram(diagram: Any, point_ids: frozenset[str], where: str) -> Non
             f"{where}: two edges join the same pair of nodes; the drawing would overlap "
             "them, so merge them into one edge whose label names both directions"
         )
+    check_shared_stretches(layout_diagram(diagram).edges, where)
+
+
+def measure_overlap(first: tuple[float, float], second: tuple[float, float]) -> float:
+    """Return how long two intervals on one line overlap; 0 or less when they do not."""
+    return min(max(first), max(second)) - max(min(first), min(second))
+
+
+def has_shared_stretch(first: LaidOutEdge, second: LaidOutEdge) -> bool:
+    """Return whether two edges draw part of one horizontal or vertical line."""
+    for first_start, first_end in zip(first.points, first.points[1:]):
+        for second_start, second_end in zip(second.points, second.points[1:]):
+            on_one_row = first_start.y == first_end.y == second_start.y == second_end.y
+            if on_one_row and measure_overlap(
+                (first_start.x, first_end.x), (second_start.x, second_end.x)
+            ) > 0:
+                return True
+            on_one_column = first_start.x == first_end.x == second_start.x == second_end.x
+            if on_one_column and measure_overlap(
+                (first_start.y, first_end.y), (second_start.y, second_end.y)
+            ) > 0:
+                return True
+    return False
+
+
+def check_shared_stretches(edges: Sequence[LaidOutEdge], where: str) -> None:
+    """Raise ValueError when edges of unrelated nodes are drawn along one line.
+
+    Edges that share a node may share a trunk, as a fan-out does; edges that
+    share none would leave the reader unable to tell which end leads where.
+    """
+    for index, first in enumerate(edges):
+        for second in edges[index + 1:]:
+            shares_node = {first.source_id, first.target_id} & {second.source_id, second.target_id}
+            if not shares_node and has_shared_stretch(first, second):
+                raise ValueError(
+                    f'{where}: edges "{first.source_id} -> {first.target_id}" and '
+                    f'"{second.source_id} -> {second.target_id}" run along the same line; '
+                    "move a node to another row or column so they take different gaps"
+                )
 
 
 def compute_sign(value: int) -> int:
@@ -257,7 +299,7 @@ def compute_sign(value: int) -> int:
 
 
 def is_run_free(cells: frozenset[str], fixed: int, start: int, end: int, along_row: bool) -> bool:
-    """Return whether no node sits strictly between start and end on one row or column."""
+    """Return whether no node sits strictly between start and end on one line."""
     low, high = sorted((start, end))
     return all(
         (f"{index},{fixed}" if along_row else f"{fixed},{index}") not in cells
@@ -400,7 +442,7 @@ def place_label(route: EdgeRoute, points: Sequence[Point], label: str | None,
 
 
 def layout_diagram(diagram: Mapping[str, Any]) -> DiagramLayout:
-    """Return node boxes and edge polylines for a diagram that passes validate_diagram."""
+    """Return node boxes and edge polylines of a diagram that passes validation."""
     nodes = diagram["nodes"]
     node_by_id = {node["id"]: node for node in nodes}
     edges = diagram.get("edges", [])
@@ -455,7 +497,7 @@ def format_point_key(tone: str) -> str:
 
 
 def render_node(node: LaidOutNode, tone_by_point: Mapping[str, str]) -> str:
-    """Return one node as an SVG group; a node tied to a point carries its tone and key."""
+    """Return one node as an SVG group; a node of a point carries its tone and key."""
     box = node.box
     center = locate_center(box)
     first_baseline = center.y - (len(node.lines) - 1) * NODE_LINE_HEIGHT / 2 + NODE_FONT_SIZE / 3

@@ -414,6 +414,34 @@ class HttpTest(DirectoryTestCase):
 
         self.assertIn("not found", self.read_error(response))
 
+    def break_message_log(self) -> None:
+        (self.directory / MESSAGE_LOG_NAME).write_text('{"id": "m1", "kind"\n', encoding="utf-8")
+
+    def request_quietly(self, path: str, payload: Any = None) -> Response:
+        with contextlib.redirect_stderr(io.StringIO()):
+            return self.request(path, payload)
+
+    def test_should_answer_500_when_message_log_is_malformed(self) -> None:
+        self.break_message_log()
+
+        response = self.request_quietly("/thread")
+
+        self.assertEqual(response.status, 500)
+
+    def test_should_explain_server_error_in_json(self) -> None:
+        self.break_message_log()
+
+        response = self.request_quietly("/thread")
+
+        self.assertIn("server error", self.read_error(response))
+
+    def test_should_answer_500_when_message_log_cannot_be_written(self) -> None:
+        (self.directory / MESSAGE_LOG_NAME).mkdir()
+
+        response = self.request_quietly("/messages", {"kind": QUESTION_KIND, "text": "x"})
+
+        self.assertEqual(response.status, 500)
+
     def test_should_refuse_get_with_foreign_host_header(self) -> None:
         response = self.request("/thread", headers={"Host": "attacker.example"})
 

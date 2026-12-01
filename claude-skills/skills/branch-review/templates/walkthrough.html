@@ -655,7 +655,7 @@ ${note_store}
 // no wrapper function to keep its names out of the global object.
 const REVERT_DELAY_MS = 350;
 const NO_FOCUS = { points: [], steps: [], excerpts: [], files: [] };
-// Pointer speed (px/ms) above which a move aimed at the detail pane counts
+// Pointer speed (px/ms) above which a move aimed at the explanation pane counts
 // as travelling there; slow tracing along a row stays below it.
 const TRAVEL_SPEED = 0.3;
 const AIM_WINDOW_MS = 100;
@@ -839,7 +839,8 @@ function showExplainPane(selection, focus) {
   showIdeaNavigation(selection);
 }
 
-// A step that serves several ideas shows under each; a quiet line names the others.
+// A step that serves several ideas shows under each; a quiet line names the
+// others.
 function describeSharedStep(section, pointId) {
   const others = splitWords(section.getAttribute("data-points")).filter((other) => other !== pointId);
   const also = section.querySelector(".also");
@@ -1252,7 +1253,8 @@ function handleDiffClick(event) {
   if (show) {
     const toggleBody = show.closest("tbody");
     setHunkOpen(toggleBody, show.getAttribute("aria-expanded") !== "true");
-    // Keeps the toggle in view below the sticky file header after the rows move.
+    // Keeps the toggle in view below the sticky file header after the rows
+    // move.
     toggleBody.scrollIntoView({ block: "nearest" });
     return true;
   }

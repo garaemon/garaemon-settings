@@ -117,7 +117,7 @@ MAX_EXCERPT_LINE_COUNT = 120
 # excerpt can show unchanged lines around the change.
 FULL_FILE_CONTEXT = 1000000
 
-# Unchanged lines the code-first view keeps around each change, as git does.
+# Unchanged lines the All changes view keeps around each change, as git does.
 CONTEXT_LINE_COUNT = 3
 
 # Figures are embedded as base64, which grows them by a third; these caps keep
@@ -265,7 +265,7 @@ def has_no_changed_lines(change: FileChange) -> bool:
 
 
 def describe_unexcerptable_change(change: FileChange) -> str | None:
-    """Return why the range's change to a file cannot be excerpted, or None when it can."""
+    """Return why an excerpt cannot show the range's change to a file, or None."""
     if change.is_binary:
         return f'{change.path} is a binary file; list it under "skipped" instead'
     if change.status == DELETED_STATUS:
@@ -341,7 +341,7 @@ def run_git(repository: Path, *args: str, check: bool = True) -> str:
 
 
 def resolve_commit(repository: Path, revision: str) -> str:
-    """Return the full hash of the commit a revision names; raise RuntimeError otherwise."""
+    """Return the full hash of a revision's commit; raise RuntimeError when none."""
     return run_git(repository, "rev-parse", "--verify", f"{revision}^{{commit}}").strip()
 
 
@@ -450,7 +450,7 @@ def check_figure_file(figure_path: Path) -> str | None:
 
 
 def check_figures(walkthrough: Mapping[str, Any], figure_directory: Path) -> list[str]:
-    """Return a problem per figure the page cannot embed, and one when all are too large together."""
+    """Return a problem per figure the page cannot embed, and one for too many bytes."""
     figure_paths = [resolve_figure_path(figure, figure_directory) for figure in list_figures(walkthrough)]
     problems = [problem for problem in map(check_figure_file, figure_paths) if problem]
     if problems:
@@ -502,7 +502,7 @@ class AnnotatedLine:
 
 @dataclass(frozen=True)
 class Hunk:
-    """A run of adjacent shown lines; is_explained is true when a step shows one of them."""
+    """A run of adjacent shown lines; is_explained is true when a step shows one."""
 
     indexes: tuple[int, ...]
     is_explained: bool
@@ -602,7 +602,7 @@ def list_line_points(line: DiffLine, covering: Sequence[ExcerptReference]) -> tu
 def annotate_lines(
     lines: Sequence[DiffLine], references: Sequence[ExcerptReference]
 ) -> list[AnnotatedLine]:
-    """Return every line of one file with the steps, points and notes of the given excerpts.
+    """Return every line of one file with the steps, points and notes of the excerpts.
 
     The references must all name the file the lines come from.
     """
@@ -657,7 +657,7 @@ def split_hunks(annotated: Sequence[AnnotatedLine], indexes: Sequence[int]) -> l
 
 
 def should_collapse_file_sections(file_count: int) -> bool:
-    """Return whether the full diff opens with every file folded, as it does for a large change."""
+    """Return whether the full diff opens with every file folded (a large change)."""
     return file_count > COLLAPSE_FILE_THRESHOLD
 
 
@@ -730,7 +730,7 @@ def format_delta(change: FileChange) -> str:
 
 
 def render_coverage_summary(coverages: Sequence[FileCoverage]) -> str:
-    """Return the one-line account of which files the walkthrough explains and which it skips."""
+    """Return one line counting the explained, skipped and partly explained files."""
     explained = sum(1 for entry in coverages if entry.skip_reason is None)
     skipped = len(coverages) - explained
     unexplained = sum(1 for entry in coverages if entry.has_unexplained_hunk)
@@ -747,7 +747,7 @@ def render_browse_link(snapshot: RangeSnapshot) -> str:
 
 
 def describe_explained_share(explained_count: int, changed_count: int) -> str:
-    """Return "explained", "partly explained" or "not explained" for a file's changed lines."""
+    """Return "explained", "partly explained" or "not explained" for a file."""
     if explained_count == 0:
         return "not explained"
     return "explained" if explained_count >= changed_count else "partly explained"
@@ -759,7 +759,7 @@ def format_line_number(number: int | None) -> str:
 
 
 def render_line_attributes(entry: AnnotatedLine, context: PageContext, has_notes: bool) -> str:
-    """Return the attributes that identify a code line and name its steps, points and notes.
+    """Return the attributes that identify a code line and its steps, points and notes.
 
     The page script reads data-old and data-new to find the line, and
     data-steps, data-points and data-notes to decide what a hover shows. A
@@ -871,12 +871,12 @@ def render_gap_row(column_count: int) -> str:
 
 
 def is_one_sided(rows: Sequence[SplitRow]) -> bool:
-    """Return whether every row leaves the same side empty, as in an added or deleted file."""
+    """Return whether every row leaves the same side empty, as in an added file."""
     return all(row.left is None for row in rows) or all(row.right is None for row in rows)
 
 
 def render_both_tables(unified: str, split: str, is_block_one_sided: bool) -> str:
-    """Return the unified and the side-by-side table of one block of code; the page shows one.
+    """Return the unified and the side-by-side table of one block; the page shows one.
 
     A one-sided block keeps its unified table even in split view, because
     half of the split table would stay empty.
@@ -891,7 +891,7 @@ def render_both_tables(unified: str, split: str, is_block_one_sided: bool) -> st
 def render_code_table(
     annotated: Sequence[AnnotatedLine], indexes: Sequence[int], context: PageContext
 ) -> str:
-    """Return the chosen lines as a unified and a split table, with gap rows where lines are left out."""
+    """Return the chosen lines as unified and split tables, gap rows between runs."""
     unified_rows: list[str] = []
     split_rows: list[str] = []
     paired: list[SplitRow] = []
@@ -923,7 +923,7 @@ def render_hunk_bodies(rows: str, hunk: Hunk, number: int, column_count: int) ->
 
 
 def render_hunked_table(annotated: Sequence[AnnotatedLine], context: PageContext) -> str:
-    """Return the shown lines of a file, unified and split, with every hunk no step explains folded away."""
+    """Return a file's shown lines, unified and split, with unexplained hunks folded."""
     unified_bodies: list[str] = []
     split_bodies: list[str] = []
     paired: list[SplitRow] = []
@@ -941,7 +941,7 @@ def render_hunked_table(annotated: Sequence[AnnotatedLine], context: PageContext
 
 
 def render_note_store(walkthrough: Mapping[str, Any]) -> str:
-    """Return every note once, hidden; the page script copies a note where it is asked for."""
+    """Return every note once, hidden; the page script copies a note where it shows."""
     notes: list[str] = []
     for step_number, step in enumerate(walkthrough["steps"], start=1):
         for excerpt_number, excerpt in enumerate(step["excerpts"], start=1):
@@ -955,7 +955,7 @@ def render_note_store(walkthrough: Mapping[str, Any]) -> str:
 
 
 def render_figures(holder: Mapping[str, Any], context: PageContext) -> str:
-    """Return the figures of a motivation, point or step as thumbnails that enlarge on click."""
+    """Return the figures of a motivation, point or step as thumbnails that enlarge."""
     figures = [
         '<figure class="shot">'
         f'<button type="button" class="thumb" aria-label="Enlarge: {escape_html(figure["caption"])}">'
@@ -988,7 +988,7 @@ def extract_first_paragraph(text: str) -> str:
 
 
 def render_idea_row(point: Mapping[str, Any], file_count: int, context: PageContext) -> str:
-    """Return the overview row of an approach point: letter, full title, first paragraph, file count."""
+    """Return a point's overview row: letter, title, first paragraph, file count."""
     point_id = point["id"]
     return (
         f'<li><button type="button" class="idea-row" data-point="{point_id}">'
@@ -1057,7 +1057,7 @@ def render_step_sections(walkthrough: Mapping[str, Any], snapshot: RangeSnapshot
 
 
 def render_chain_step(step_number: int, step: Mapping[str, Any]) -> str:
-    """Return the All changes card of one step, shown when a line of that step is hovered."""
+    """Return the All changes card of one step, shown while its line is hovered."""
     return (
         f'<article class="chain-step" data-step="{step_number}" hidden>'
         f'<h4><span class="step-number">{step_number}</span>{escape_html(step["title"])}</h4>'
@@ -1066,7 +1066,7 @@ def render_chain_step(step_number: int, step: Mapping[str, Any]) -> str:
 
 
 def render_chain_point(point: Mapping[str, Any], context: PageContext) -> str:
-    """Return the All changes card of one point, shown when a line of its steps is hovered."""
+    """Return the All changes card of one point, shown while a line of it is hovered."""
     point_id = point["id"]
     return (
         f'<article class="chain-point" data-point="{point_id}" hidden>'
@@ -1140,7 +1140,7 @@ def render_pull_request(reference: str) -> str:
 
 
 def format_short_revision(commit: str, revision: str) -> str:
-    """Return the first 7 characters of a resolved commit, or the revision as written."""
+    """Return the first 7 characters of a resolved commit, or the revision as given."""
     return commit[:SHORT_COMMIT_LENGTH] if commit else revision
 
 
@@ -1189,7 +1189,7 @@ def render_overview_values(walkthrough: Mapping[str, Any], context: PageContext)
 def render_detail_values(
     walkthrough: Mapping[str, Any], snapshot: RangeSnapshot, context: PageContext
 ) -> dict[str, str]:
-    """Return the template values the reading view and the All changes chain draw from."""
+    """Return the template values of the reading view and the All changes chain."""
     points = walkthrough["approach"]["points"]
     numbered_steps = list(enumerate(walkthrough["steps"], start=1))
     return {
@@ -1208,7 +1208,10 @@ def render_html_page(
     generated_at: str,
     figure_directory: Path,
 ) -> str:
-    """Return the HTML page; the walkthrough must already pass check_walkthrough and check_figures."""
+    """Return the HTML page.
+
+    The walkthrough must already pass check_walkthrough and check_figures.
+    """
     context = build_page_context(walkthrough, figure_directory)
     language = walkthrough.get("language", "")
     coverages = build_file_coverages(walkthrough, snapshot)
@@ -1301,7 +1304,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if unexplained_count:
         print(
             f"NOTE: {unexplained_count} added line(s) in the excerpted files belong to no "
-            "step; the code-first view shows them without an explanation"
+            "step; All changes folds them away as unexplained"
         )
     if args.open and not webbrowser.open(page_path.as_uri()):
         print(f"NOTE: no browser could be started; open {page_path} by hand")

@@ -65,7 +65,7 @@ def validate_points(approach: Mapping[str, Any]) -> list[str]:
 
 
 def validate_approach(walkthrough: Mapping[str, Any]) -> list[str]:
-    """Return the point ids in order; raise ValueError when the approach is malformed."""
+    """Return the point ids in order; raise ValueError for a malformed approach."""
     approach = require_object(walkthrough, "approach", "walkthrough")
     point_ids = validate_points(approach)
     if "diagram" in approach:

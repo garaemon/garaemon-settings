@@ -164,6 +164,25 @@ class ValidateDiagramTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "merge them into one edge"):
             validate_diagram(diagram, POINT_IDS, "diagram")
 
+    def test_should_reject_edges_of_other_nodes_drawn_along_one_line(self) -> None:
+        cells = {"a": (0, 0), "b": (1, 0), "c": (2, 0), "d": (3, 0)}
+        diagram = build_grid_diagram(cells, [("a", "c"), ("b", "d")])
+
+        with self.assertRaisesRegex(ValueError, '"a -> c" and "b -> d"'):
+            validate_diagram(diagram, POINT_IDS, "diagram")
+
+    def test_should_accept_edges_of_other_nodes_in_separate_gaps(self) -> None:
+        cells = {"a": (0, 0), "b": (1, 0), "c": (2, 0), "d": (3, 0)}
+        diagram = build_grid_diagram(cells, [("a", "b"), ("c", "d")])
+
+        validate_diagram(diagram, POINT_IDS, "diagram")
+
+    def test_should_accept_edges_that_fan_out_from_one_node(self) -> None:
+        cells = {"a": (0, 0), "b": (2, 0), "c": (2, 1)}
+        diagram = build_grid_diagram(cells, [("a", "b"), ("a", "c")])
+
+        validate_diagram(diagram, POINT_IDS, "diagram")
+
     def test_should_reject_edge_label_too_long(self) -> None:
         diagram = build_sample_diagram()
         diagram["edges"][0]["label"] = "x" * (MAX_EDGE_LABEL_UNITS + 1)
@@ -270,6 +289,18 @@ class LayoutDiagramTest(unittest.TestCase):
             if node.node_id not in (edge.source_id, edge.target_id)
             for start, end in zip(edge.points, edge.points[1:])
             if is_intersecting(build_segment_box(start, end), node.box)
+        ]
+
+        self.assertEqual(crossings, [])
+
+    def test_should_route_edge_around_node_between_its_ends_on_one_row(self) -> None:
+        layout = layout_diagram(build_grid_diagram({"a": (0, 0), "b": (1, 0), "c": (2, 0)}, [("a", "c")]))
+        middle = layout.nodes[1].box
+
+        crossings = [
+            (start, end)
+            for start, end in zip(layout.edges[0].points, layout.edges[0].points[1:])
+            if is_intersecting(build_segment_box(start, end), middle)
         ]
 
         self.assertEqual(crossings, [])

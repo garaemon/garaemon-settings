@@ -2,7 +2,7 @@
 """Serve WALKTHROUGH.html and carry the reader's messages to Claude and back.
 
 The page that render_walkthrough.py writes is static. Served by this script,
-it also lets the reader type: a question about a line or a step, or review
+it also lets the reader type: a question about an idea or a line, or review
 comments on lines. The pr-walkthrough skill runs three subcommands:
 
     serve_walkthrough.py serve DIR --open
@@ -51,6 +51,7 @@ import signal
 import sys
 import threading
 import time
+import traceback
 import webbrowser
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
@@ -98,10 +99,10 @@ class Message:
 
     kind is "question", "comment", "finish" or "retract". A retract record
     withdraws a pending comment, and its text holds that comment's id.
-    path, line, step and point describe what the reader had selected; line is a line number at the head
-    revision, and point is the id of an approach point. old_line is set
-    instead of line when the reader selected a line the range deleted, and
-    numbers that line at the base revision.
+    path, line, step and point describe what the reader had selected; line
+    is a line number at the head revision, and point is the id of an
+    approach point. old_line is set instead of line when the reader selected
+    a line the range deleted, and numbers that line at the base revision.
     """
 
     id: str
@@ -353,13 +354,38 @@ class WalkthroughRequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         self.server.note_request()  # type: ignore[attr-defined]
+        self.answer_safely(self.answer_get)
+
+    def do_POST(self) -> None:
+        self.server.note_request()  # type: ignore[attr-defined]
+        self.answer_safely(self.answer_post)
+
+    def answer_safely(self, answer: Callable[[], None]) -> None:
+        """Run one handler; turn a failure of the server's own files into a 500.
+
+        The page reads a dropped connection as a stopped server and turns Ask
+        and Review off; a 500 with an error body keeps them on.
+        """
+        try:
+            answer()
+        except (OSError, ValueError) as error:
+            traceback.print_exc(file=sys.stderr)
+            try:
+                self.send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"server error: {error}"})
+            except OSError:
+                # The client is gone, so nobody is left to tell.
+                pass
+
+    def answer_get(self) -> None:
+        """Answer a GET request."""
         if not self.is_own_host():
             self.send_json(HTTPStatus.FORBIDDEN, {"error": "unexpected Host header"})
         elif self.read_route() in ("/", f"/{HTML_REPORT_NAME}"):
             page = (self.directory / HTML_REPORT_NAME).read_bytes()
             self.send_body(HTTPStatus.OK, page, "text/html; charset=utf-8")
         elif self.read_route() == "/favicon.ico":
-            # The page declares an empty inline icon; this answers browsers that ask anyway.
+            # The page declares an empty inline icon; this answers browsers that
+            # ask anyway.
             self.send_body(HTTPStatus.NO_CONTENT, b"", "image/x-icon")
         elif self.read_route() == "/thread":
             with self.server.state_lock:  # type: ignore[attr-defined]
@@ -378,8 +404,8 @@ class WalkthroughRequestHandler(BaseHTTPRequestHandler):
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
             raise ValueError(f"the body is not JSON: {error}") from error
 
-    def do_POST(self) -> None:
-        self.server.note_request()  # type: ignore[attr-defined]
+    def answer_post(self) -> None:
+        """Answer a POST request; a malformed request gets a 400."""
         if not self.is_own_host() or not self.is_own_origin():
             self.send_json(HTTPStatus.FORBIDDEN, {"error": "request from another origin"})
             return
@@ -402,7 +428,7 @@ class WalkthroughRequestHandler(BaseHTTPRequestHandler):
         self.send_json(HTTPStatus.OK, {"id": message.id})
 
     def store_posted(self, payload: Any) -> Message:
-        """Store what a POST to a known route carries; raise ValueError when it is malformed."""
+        """Store what a POST to a known route carries; raise ValueError if malformed."""
         if self.read_route() == "/messages":
             return append_message(self.directory, **parse_posted_message(payload))
         if self.read_route() == "/finish":
@@ -489,7 +515,7 @@ def is_server_running(directory: Path) -> bool:
 def wait_for_messages(
     directory: Path, sleep: Callable[[float], None] = time.sleep
 ) -> dict[str, Any]:
-    """Block until the reader sends something or the server stops; return the `wait` output."""
+    """Block until the reader sends something or the server stops; return the result."""
     while True:
         deliverable = select_deliverable(directory)
         if deliverable.consumed_ids:

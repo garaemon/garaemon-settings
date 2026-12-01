@@ -11,7 +11,7 @@ description: |
   with its code grouped by step, or opens "All changes" to go from a line
   of code up to the reason. The page shows the real code
   from git and opens in the browser when it is ready. The reader can also
-  type: ask Claude a question about a line or a step, or switch to the review
+  type: ask Claude a question about an idea or a line, or switch to the review
   mode, comment on lines, and send the comments to Claude.
   This skill explains; it does not look for bugs. Use branch-review for that.
   Use this skill when the user wants to understand or get a tour of a change,
@@ -260,8 +260,10 @@ Follow these rules:
   `answer` with the reason. Do not write a note that restates the code.
 - Every changed file must appear in an excerpt or in `skipped`. Use `skipped`
   for lockfiles, generated files, mechanical renames, and deleted files, and
-  give the reason in one sentence. A deleted file cannot be excerpted, so
-  explain an important deletion in the summary of the step that replaces it.
+  give the reason in one sentence. A deleted file, a binary file, and a file
+  whose change touches no line (a mode change, an empty file) cannot be
+  excerpted and must go to `skipped`; explain an important deletion in the
+  summary of the step that replaces it.
 - Use 2 to 7 steps for a typical change.
 - `summary` is required: one line of at most 160 characters.
 - Split the approach into 1 to 6 points. A point is one idea of the design,
@@ -275,10 +277,11 @@ Follow these rules:
   narrow its line further with its own `points`. Without `points`, an
   excerpt serves all of its step's points.
 - For a large change, prefer more, shorter excerpts over a few long ones.
-  The detail pane lists excerpts one line each and opens them on demand, so
-  a short excerpt costs the reader nothing until they ask for it.
-- `skipped` files count toward the coverage line of the overview and appear
-  in one folded group at the end of the full diff.
+  The reading view shows every excerpt of the idea open, one block per
+  excerpt under its step, so a short excerpt keeps each block easy to scan,
+  and the reader can fold any block they do not need.
+- `skipped` files count toward the file counts in the header of All changes
+  and appear in one folded group at the end of the full diff.
 - Text fields accept a markdown subset: paragraphs, fenced code blocks, inline
   code, `**bold**`, flat bullet and numbered lists, and `>` quotes.
 
@@ -298,6 +301,10 @@ and on figures before you write the text:
   edge whose label names both directions, such as "request / reply"; the
   renderer rejects a second edge between the same two nodes, in either
   direction.
+- Keep edges of unrelated nodes out of each other's way. The renderer
+  rejects two edges that share no node but would run along the same stretch
+  of a gap, for example `a -> c` and `b -> d` with all four on one row; move
+  a node to another row or column. Edges from one node may share a trunk.
 - Place each node on a grid with `column` (0-4) and `row` (0-7). Read the
   flow left to right or top to bottom. Leave a cell empty rather than squeeze
   nodes together; edges run in the gaps between cells.
