@@ -154,7 +154,14 @@ class ValidateDiagramTest(unittest.TestCase):
         diagram = build_sample_diagram()
         diagram["edges"].append({"from": "limit", "to": "retries"})
 
-        with self.assertRaisesRegex(ValueError, "twice"):
+        with self.assertRaisesRegex(ValueError, "merge them into one edge"):
+            validate_diagram(diagram, POINT_IDS, "diagram")
+
+    def test_should_reject_edge_back_along_another_edge(self) -> None:
+        diagram = build_sample_diagram()
+        diagram["edges"].append({"from": "retries", "to": "limit", "label": "reply"})
+
+        with self.assertRaisesRegex(ValueError, "merge them into one edge"):
             validate_diagram(diagram, POINT_IDS, "diagram")
 
     def test_should_reject_edge_label_too_long(self) -> None:
@@ -167,7 +174,7 @@ class ValidateDiagramTest(unittest.TestCase):
 
 class MeasureTextTest(unittest.TestCase):
     def test_should_count_wide_characters_twice(self) -> None:
-        self.assertEqual(measure_text_units("ab見出"), 6)
+        self.assertEqual(measure_text_units("ab\u898b\u51fa"), 6)
 
     def test_should_keep_short_label_on_one_line(self) -> None:
         self.assertEqual(wrap_label("limit = 3", 18), ["limit = 3"])
@@ -188,7 +195,7 @@ class MeasureTextTest(unittest.TestCase):
         )
 
     def test_should_break_wide_text_between_characters(self) -> None:
-        lines = wrap_label("見" * 14, 22)
+        lines = wrap_label("\u898b" * 14, 22)
 
         self.assertEqual([len(line) for line in lines], [11, 3])
 

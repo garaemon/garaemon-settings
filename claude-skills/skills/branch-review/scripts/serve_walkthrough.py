@@ -96,8 +96,9 @@ SERVER_GONE_EXIT_STATUS = 2
 class Message:
     """One thing the reader sent from the page.
 
-    kind is "question", "comment" or "finish". path, line, step and point
-    describe what the reader had selected; line is a line number at the head
+    kind is "question", "comment", "finish" or "retract". A retract record
+    withdraws a pending comment, and its text holds that comment's id.
+    path, line, step and point describe what the reader had selected; line is a line number at the head
     revision, and point is the id of an approach point. old_line is set
     instead of line when the reader selected a line the range deleted, and
     numbers that line at the base revision.
@@ -128,12 +129,16 @@ class Deliverable:
 
 
 def read_messages(directory: Path) -> list[Message]:
-    """Return every message sent so far, oldest first."""
+    """Return every message sent so far, oldest first.
+
+    A last row without its newline is still being written by serve, so the
+    next read picks it up. Raises ValueError for a malformed complete row.
+    """
     log_path = directory / MESSAGE_LOG_NAME
     if not log_path.exists():
         return []
-    rows = log_path.read_text(encoding="utf-8").splitlines()
-    return [Message(**json.loads(row)) for row in rows if row.strip()]
+    complete_rows = log_path.read_text(encoding="utf-8").split("\n")[:-1]
+    return [Message(**json.loads(row)) for row in complete_rows if row.strip()]
 
 
 def append_message(
@@ -163,8 +168,9 @@ def append_message(
         point=point,
         old_line=old_line,
     )
-    with (directory / MESSAGE_LOG_NAME).open("a", encoding="utf-8") as log_file:
-        log_file.write(json.dumps(asdict(message), ensure_ascii=False) + "\n")
+    row = (json.dumps(asdict(message), ensure_ascii=False) + "\n").encode("utf-8")
+    with (directory / MESSAGE_LOG_NAME).open("ab") as log_file:
+        log_file.write(row)
     return message
 
 

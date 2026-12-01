@@ -1682,12 +1682,27 @@ function updateSendButtons() {
   findById("review-finish").disabled = !server.isAlive;
 }
 
+// Rejects with isRefused set when the server answered with an error status;
+// only a request that never got an answer means the server is gone.
 function postJson(path, payload) {
   return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
-    .then((response) => {
-      if (!response.ok) { throw new Error("HTTP " + response.status); }
-      return response.json();
-    });
+    .then((response) => response.json().catch(() => ({})).then((body) => {
+      if (response.ok) { return body; }
+      const refusal = new Error(body.error || "HTTP " + response.status);
+      refusal.isRefused = true;
+      throw refusal;
+    }));
+}
+
+// Shows a refusal next to the control that sent the request and keeps
+// Ask and Review usable; a failed connection turns them off.
+function handlePostFailure(error, stateElement) {
+  if (!error.isRefused) {
+    reportServerGone();
+    return;
+  }
+  stateElement.textContent = "Not sent: " + error.message;
+  refreshThread();
 }
 
 function sendMessage(kind, textarea, stateElement) {
@@ -1703,7 +1718,7 @@ function sendMessage(kind, textarea, stateElement) {
     server.shouldScrollAsk = kind === "question";
     updateSendButtons();
     refreshThread();
-  }).catch(reportServerGone);
+  }).catch((error) => handlePostFailure(error, stateElement));
 }
 
 function countPendingComments() {
@@ -1718,7 +1733,7 @@ function finishReview() {
       ? "Review sent: " + count + (count === 1 ? " comment" : " comments") + ". Replies appear under each comment."
       : "Approval sent to Claude.";
     refreshThread();
-  }).catch(reportServerGone);
+  }).catch((error) => handlePostFailure(error, findById("review-state")));
 }
 
 function requestFinish() {
@@ -1741,7 +1756,8 @@ function buildMessageElement(message) {
     remove.type = "button";
     remove.className = "link-button";
     remove.textContent = "Delete";
-    remove.addEventListener("click", () => postJson("/retract", { id: message.id }).then(refreshThread).catch(reportServerGone));
+    remove.addEventListener("click", () => postJson("/retract", { id: message.id }).then(refreshThread)
+      .catch((error) => handlePostFailure(error, findById("review-state"))));
     where.appendChild(remove);
   }
   if (message.kind === "comment" && message.path) {
@@ -1836,7 +1852,10 @@ function noteUnreadReplies(messages) {
 
 function refreshThread() {
   if (!server.isAlive) { return; }
-  fetch("/thread").then((response) => response.text()).then((text) => {
+  // An error status from a live server skips one poll; only a failed
+  // connection reports the server gone.
+  fetch("/thread").then((response) => (response.ok ? response.text() : null)).then((text) => {
+    if (text === null) { return; }
     const thread = JSON.parse(text);
     if (server.firstVersion === null) { server.firstVersion = thread.page_version; }
     if (thread.page_version !== server.firstVersion && !server.isStaleDismissed) { findById("stale-banner").hidden = false; }

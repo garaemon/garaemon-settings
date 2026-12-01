@@ -27,12 +27,6 @@ class ValidateTopLevelTest(unittest.TestCase):
 
         validate_walkthrough(walkthrough)
 
-    def test_should_accept_approach_without_summary(self) -> None:
-        walkthrough = build_sample_walkthrough()
-        walkthrough["approach"].pop("summary", None)
-
-        validate_walkthrough(walkthrough)
-
     def test_should_reject_walkthrough_without_summary(self) -> None:
         walkthrough = build_sample_walkthrough()
         del walkthrough["summary"]

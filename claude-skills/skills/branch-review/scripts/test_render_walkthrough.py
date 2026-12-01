@@ -45,7 +45,6 @@ from render_walkthrough import (
     render_html_page,
     select_visible_indexes,
     should_collapse_file_sections,
-    slice_excerpt,
     split_hunks,
 )
 from walkthrough_test_fixtures import (
@@ -112,29 +111,6 @@ class ParseUnifiedDiffTest(unittest.TestCase):
         )
 
 
-class SliceExcerptTest(unittest.TestCase):
-    def test_should_keep_only_lines_in_range(self) -> None:
-        lines = parse_unified_diff(SAMPLE_DIFF)
-
-        excerpt = slice_excerpt(lines, 3, 3)
-
-        self.assertEqual([line.text for line in excerpt], ["retries = limit"])
-
-    def test_should_include_deletion_replaced_by_first_line_in_range(self) -> None:
-        lines = parse_unified_diff(SAMPLE_DIFF)
-
-        excerpt = slice_excerpt(lines, 2, 2)
-
-        self.assertEqual([line.text for line in excerpt], ["limit = 1", "limit = 3"])
-
-    def test_should_include_trailing_deletion_when_range_reaches_last_line(self) -> None:
-        lines = parse_unified_diff(SAMPLE_DIFF)
-
-        excerpt = slice_excerpt(lines, 4, 4)
-
-        self.assertEqual([line.text for line in excerpt], ["print(limit)", 'print("bye")'])
-
-
 def build_long_file_lines() -> list[DiffLine]:
     """Return a 20-line file whose line 10 is the only change."""
     lines = build_context_lines("line\n" * 20)
@@ -160,7 +136,22 @@ def build_reference(
     )
 
 
+def list_covered_texts(start_line: int, end_line: int) -> list[str]:
+    """Return the text of every line of SAMPLE_DIFF that an excerpt of the range covers."""
+    annotated = annotate_lines(parse_unified_diff(SAMPLE_DIFF), [build_reference(start_line, end_line)])
+    return [entry.line.text for entry in annotated if entry.step_numbers]
+
+
 class AnnotateLinesTest(unittest.TestCase):
+    def test_should_cover_only_lines_in_range(self) -> None:
+        self.assertEqual(list_covered_texts(3, 3), ["retries = limit"])
+
+    def test_should_cover_deletion_replaced_by_first_line_in_range(self) -> None:
+        self.assertEqual(list_covered_texts(2, 2), ["limit = 1", "limit = 3"])
+
+    def test_should_cover_trailing_deletion_when_range_reaches_last_line(self) -> None:
+        self.assertEqual(list_covered_texts(4, 4), ["print(limit)", 'print("bye")'])
+
     def test_should_attach_step_and_note_to_covered_line(self) -> None:
         lines = parse_unified_diff(SAMPLE_DIFF)
 

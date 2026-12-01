@@ -27,6 +27,8 @@ import serve_walkthrough
 from serve_walkthrough import (
     COMMENT_KIND,
     FINISH_KIND,
+    MAX_REQUEST_BYTES,
+    MESSAGE_LOG_NAME,
     QUESTION_KIND,
     SERVER_GONE_EXIT_STATUS,
     SERVER_INFO_NAME,
@@ -86,6 +88,19 @@ class MessageLogTest(DirectoryTestCase):
 
     def test_should_read_no_messages_before_the_first_one(self) -> None:
         self.assertEqual(read_messages(self.directory), [])
+
+    def test_should_skip_last_row_still_being_written(self) -> None:
+        self.add(QUESTION_KIND, "Why 3?")
+        with (self.directory / MESSAGE_LOG_NAME).open("a", encoding="utf-8") as log_file:
+            log_file.write('{"id": "m2", "kind": "quest')
+
+        self.assertEqual([message.id for message in read_messages(self.directory)], ["m1"])
+
+    def test_should_refuse_malformed_complete_row(self) -> None:
+        (self.directory / MESSAGE_LOG_NAME).write_text('{"id": "m1", "kind"\n', encoding="utf-8")
+
+        with self.assertRaises(ValueError):
+            read_messages(self.directory)
 
 
 class SelectDeliverableTest(DirectoryTestCase):
@@ -361,6 +376,44 @@ class HttpTest(DirectoryTestCase):
     def test_should_answer_unknown_path_with_404(self) -> None:
         self.assertEqual(self.request("/etc/passwd").status, 404)
 
+    def read_error(self, response: Response) -> str:
+        return json.loads(response.body)["error"]
+
+    def test_should_explain_refused_oversized_body(self) -> None:
+        response = self.request("/messages", {"kind": QUESTION_KIND, "text": "x" * (MAX_REQUEST_BYTES + 1)})
+
+        self.assertIn("too large", self.read_error(response))
+
+    def test_should_answer_oversized_body_with_400(self) -> None:
+        response = self.request("/messages", {"kind": QUESTION_KIND, "text": "x" * (MAX_REQUEST_BYTES + 1)})
+
+        self.assertEqual(response.status, 400)
+
+    def test_should_explain_refused_content_type(self) -> None:
+        response = self.request(
+            "/messages", {"kind": QUESTION_KIND, "text": "x"}, {"Content-Type": "text/plain"}
+        )
+
+        self.assertIn("application/json", self.read_error(response))
+
+    def test_should_explain_refused_retract_after_finish(self) -> None:
+        self.request("/messages", {"kind": COMMENT_KIND, "text": "Typo", "path": "app.py", "line": 2})
+        self.request("/finish", {})
+
+        response = self.request("/retract", {"id": "m1"})
+
+        self.assertIn("already sent", self.read_error(response))
+
+    def test_should_explain_refused_foreign_host(self) -> None:
+        response = self.request("/thread", headers={"Host": "attacker.example"})
+
+        self.assertIn("Host", self.read_error(response))
+
+    def test_should_explain_unknown_route(self) -> None:
+        response = self.request("/nowhere", {"kind": QUESTION_KIND, "text": "x"})
+
+        self.assertIn("not found", self.read_error(response))
+
     def test_should_refuse_get_with_foreign_host_header(self) -> None:
         response = self.request("/thread", headers={"Host": "attacker.example"})
 
@@ -449,6 +502,8 @@ class ServeProcessTest(DirectoryTestCase):
         deadline = time.monotonic() + 10
         while not (self.directory / SERVER_INFO_NAME).exists() and time.monotonic() < deadline:
             time.sleep(0.05)
+        if not (self.directory / SERVER_INFO_NAME).exists():
+            self.fail("serve did not write server.json within 10 seconds")
         return process
 
     def test_should_remove_server_info_when_terminated(self) -> None:

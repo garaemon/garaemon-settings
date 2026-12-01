@@ -294,6 +294,10 @@ and on figures before you write the text:
   holds data, such as a function, a setting, a face, or a queue. An edge is
   what happens between two nodes. Label every edge with that action, such as
   "read at load" or "on 503".
+- Join two nodes with at most one edge. A request and its reply are one
+  edge whose label names both directions, such as "request / reply"; the
+  renderer rejects a second edge between the same two nodes, in either
+  direction.
 - Place each node on a grid with `column` (0-4) and `row` (0-7). Read the
   flow left to right or top to bottom. Leave a cell empty rather than squeeze
   nodes together; edges run in the gaps between cells.

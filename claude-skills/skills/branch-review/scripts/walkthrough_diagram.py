@@ -14,6 +14,8 @@ The author places every node on a grid, so no layout engine is needed:
 
 Edges run along the gaps between the grid cells ("channels"), so an edge
 never crosses a node, and a gap widens until the label written in it fits.
+Two nodes share at most one edge, in either direction, because a second edge
+would take the same channel and be drawn over the first.
 Strokes, text and arrowheads use currentColor; the page stylesheet colors a
 node through its tone class.
 """
@@ -239,7 +241,14 @@ def validate_diagram(diagram: Any, point_ids: frozenset[str], where: str) -> Non
     edges = require_objects(diagram, "edges", where)
     for index, edge in enumerate(edges, start=1):
         validate_edge(edge, node_ids, f"{where}, edge {index}")
-    require_unique([f"{edge['from']} -> {edge['to']}" for edge in edges], "edge", where)
+    # Two edges between one pair of nodes take the same channel, so their lines
+    # and labels would be drawn on top of each other.
+    node_pairs = {frozenset((edge["from"], edge["to"])) for edge in edges}
+    if len(node_pairs) < len(edges):
+        raise ValueError(
+            f"{where}: two edges join the same pair of nodes; the drawing would overlap "
+            "them, so merge them into one edge whose label names both directions"
+        )
 
 
 def compute_sign(value: int) -> int:

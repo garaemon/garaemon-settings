@@ -243,16 +243,6 @@ def anchor_deletions(lines: Sequence[DiffLine]) -> list[int]:
     return anchors
 
 
-def slice_excerpt(lines: Sequence[DiffLine], start_line: int, end_line: int) -> list[DiffLine]:
-    """Return the lines numbered start_line to end_line at the head revision.
-
-    Both ends are inclusive. Deleted lines come along with the line that
-    follows them.
-    """
-    anchors = anchor_deletions(lines)
-    return [line for line, anchor in zip(lines, anchors) if start_line <= anchor <= end_line]
-
-
 def load_walkthrough(walkthrough_path: Path) -> dict[str, Any]:
     """Read and validate a walkthrough file; raise ValueError when it is malformed."""
     try:
@@ -563,7 +553,7 @@ def build_note_id(step_number: int, excerpt_number: int, note_number: int) -> st
 
 
 def build_excerpt_id(step_number: int, excerpt_number: int) -> str:
-    """Return the HTML id of one excerpt of the detail pane."""
+    """Return the HTML id of one excerpt of the reading view."""
     return f"excerpt-{step_number}-{excerpt_number}"
 
 
@@ -700,15 +690,8 @@ def order_points(point_ids: Sequence[str], context: PageContext) -> list[str]:
 
 
 def render_tone_marks(point_ids: Sequence[str], context: PageContext) -> str:
-    """Return one colored mark per point, for a gutter or a change-map segment."""
+    """Return one colored mark per point, for the gutter of a code line."""
     return "".join(f'<i class="{context.tone_by_point[point]}"></i>' for point in point_ids)
-
-
-def count_explained_lines(lines: Sequence[DiffLine], references: Sequence[ExcerptReference]) -> int:
-    """Return how many changed lines of one file at least one of the excerpts covers."""
-    return sum(
-        1 for entry in annotate_lines(lines, references) if entry.line.kind != "context" and entry.step_numbers
-    )
 
 
 def build_file_coverage(
@@ -722,7 +705,7 @@ def build_file_coverage(
     return FileCoverage(
         path=change.path,
         change=change,
-        explained_count=count_explained_lines(lines, references) if lines else 0,
+        explained_count=sum(1 for entry in annotated if entry.line.kind != "context" and entry.step_numbers),
         has_unexplained_hunk=skip_reason is None and any(not hunk.is_explained for hunk in hunks),
         skip_reason=skip_reason,
     )
@@ -1018,7 +1001,7 @@ def render_idea_row(point: Mapping[str, Any], file_count: int, context: PageCont
 
 
 def render_point_context(point: Mapping[str, Any], context: PageContext) -> str:
-    """Return what the detail pane shows above the code of a selected point."""
+    """Return what the reading view shows above the code of a point."""
     point_id = point["id"]
     return (
         f'<section class="detail-context" data-context="point-{point_id}" hidden>'
@@ -1074,7 +1057,7 @@ def render_step_sections(walkthrough: Mapping[str, Any], snapshot: RangeSnapshot
 
 
 def render_chain_step(step_number: int, step: Mapping[str, Any]) -> str:
-    """Return the bottom-up card of one step, shown when a line of that step is hovered."""
+    """Return the All changes card of one step, shown when a line of that step is hovered."""
     return (
         f'<article class="chain-step" data-step="{step_number}" hidden>'
         f'<h4><span class="step-number">{step_number}</span>{escape_html(step["title"])}</h4>'
@@ -1083,7 +1066,7 @@ def render_chain_step(step_number: int, step: Mapping[str, Any]) -> str:
 
 
 def render_chain_point(point: Mapping[str, Any], context: PageContext) -> str:
-    """Return the bottom-up card of one point, shown when a line of its steps is hovered."""
+    """Return the All changes card of one point, shown when a line of its steps is hovered."""
     point_id = point["id"]
     return (
         f'<article class="chain-point" data-point="{point_id}" hidden>'
@@ -1206,7 +1189,7 @@ def render_overview_values(walkthrough: Mapping[str, Any], context: PageContext)
 def render_detail_values(
     walkthrough: Mapping[str, Any], snapshot: RangeSnapshot, context: PageContext
 ) -> dict[str, str]:
-    """Return the template values the detail pane and the bottom-up chain draw from."""
+    """Return the template values the reading view and the All changes chain draw from."""
     points = walkthrough["approach"]["points"]
     numbered_steps = list(enumerate(walkthrough["steps"], start=1))
     return {
