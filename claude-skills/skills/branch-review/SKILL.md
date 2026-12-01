@@ -102,57 +102,17 @@ the wrong server, stop and tell the user rather than posting anything.
 
 ## Workflow
 
-### Step 0: Choose the review model
+### Step 0: Check who runs the review
 
-The review runs in a subagent so the user can pick the model for it each time.
-Claude Sonnet 5.5 reviews most diffs well at the lowest price, so it is the
-default. Review quality tracks how deeply the model reads, so the user can step
-up to Claude Opus 5.5 or Claude Fable 5.1 per diff.
+Run the review in this conversation yourself. Do not delegate it to a
+subagent: the user often asks follow-up questions about the findings, and only
+the agent that read the diff can answer them without reading it again.
 
-**Skip this step entirely, and never launch a subagent, when either holds:**
-
-- You are yourself a subagent, launched with the Agent tool. A subagent cannot
-  ask the user anything, so delegating again would only nest another subagent.
-- The prompt that invoked you contains the marker line
-  `branch-review: delegated reviewer`, which the parent (this skill or
-  branch-review-loop) puts first in the prompt.
-
-In either case start at Step 1 and run every step yourself, except Step 5,
+branch-review-loop is the exception. That skill runs every review in a
+subagent to keep the diffs out of its own context, and puts the marker line
+`branch-review: delegated reviewer` first in the subagent's prompt. When the
+prompt that invoked you carries that marker, run Steps 1-4 and skip Step 5,
 which the parent handles.
-
-Otherwise:
-
-1. Run `gather_review_context.py` first (with the scope flags from Step 1) so
-   the question can quote the diff size. Fix the scope flags here; the subagent
-   receives them verbatim.
-2. Ask one question with AskUserQuestion, quoting the `size` block
-   ("N files, +X / -Y"). Offer these options, with these descriptions:
-   - **Sonnet 5.5**: everyday reviews; the default and the lowest price.
-   - **Opus 5.5**: diffs where Sonnet missed findings before; costs more than
-     Sonnet.
-   - **Fable 5.1**: large diffs, or diffs that touch concurrency, security
-     boundaries, or shell execution; the highest price.
-   Mark Sonnet 5.5 as recommended, except when additions exceed 200 or the
-   changed files include authentication, input boundaries, or shell execution,
-   where Fable 5.1 is the recommendation.
-3. Launch an Agent (general-purpose) with `model` set to the choice (`opus`,
-   `fable`, or `sonnet`) and this prompt, marker line first:
-
-   ```text
-   branch-review: delegated reviewer
-
-   Run the /branch-review skill in {working_directory} with the scope flags:
-   {flags, or "(none: whole branch)"}. Run every review step yourself in
-   this agent. Do NOT post comments to GitHub and do NOT ask about posting.
-   When done, report the path of review.json and the finding count.
-   ```
-
-4. When the subagent finishes, read `REVIEW.md`, summarize the findings to the
-   user, tell them where `REVIEW.html` is, and continue with Step 5 yourself.
-   Build the posting payload from the `review.json` path the subagent reported.
-
-When AskUserQuestion is unavailable or the run is non-interactive, skip the
-question and launch the subagent with `model` set to `sonnet`.
 
 ### Step 1: Gather the diff
 
@@ -483,9 +443,8 @@ not list `/REVIEW.md` and `/REVIEW.html`, suggest adding them.
 
 ### Step 5: PR integration
 
-The parent that asked for the model runs this step, because only the parent
-can talk to the user. A delegated reviewer stops after Step 4 and reports the
-`review.json` path.
+A delegated reviewer skips this step, because only the parent can talk to the
+user. The reviewer stops after Step 4 and reports the `review.json` path.
 
 `gather_review_context.py` already reported whether a pull request exists, in the
 `pull_request` field of its `review range` block. If one exists, ask the user
