@@ -182,6 +182,17 @@ class RangeSnapshot:
     head_commit: str = ""
 
 
+def split_git_lines(text: str) -> list[str]:
+    """Return the lines of text as git counts them: ended by "\n" and nothing else.
+
+    str.splitlines also breaks at form feeds, lone carriage returns and other
+    separators, which would number a file's lines differently from git. A
+    "\r" before the "\n" stays in the line.
+    """
+    lines = text.split("\n")
+    return lines[:-1] if lines[-1] == "" else lines
+
+
 def parse_unified_diff(diff_text: str) -> list[DiffLine]:
     """Return the numbered lines of a one-file unified diff.
 
@@ -192,7 +203,7 @@ def parse_unified_diff(diff_text: str) -> list[DiffLine]:
     old_line = 0
     new_line = 0
     is_inside_hunk = False
-    for raw_line in diff_text.splitlines():
+    for raw_line in split_git_lines(diff_text):
         header_match = HUNK_HEADER_PATTERN.match(raw_line)
         if header_match:
             old_line, new_line = int(header_match.group(1)), int(header_match.group(2))
@@ -218,7 +229,7 @@ def build_context_lines(file_text: str) -> list[DiffLine]:
     """Return the lines of a file the range did not change."""
     return [
         DiffLine(kind="context", old_line=number, new_line=number, text=text)
-        for number, text in enumerate(file_text.splitlines(), start=1)
+        for number, text in enumerate(split_git_lines(file_text), start=1)
     ]
 
 
@@ -336,8 +347,13 @@ def check_walkthrough(walkthrough: Mapping[str, Any], snapshot: RangeSnapshot) -
 def run_git(repository: Path, *args: str, check: bool = True) -> str:
     """Run git inside the repository and return its stdout."""
     # core.quotePath=false keeps non-ASCII bytes of a path as they are, so a
-    # path git prints equals the path a walkthrough names.
-    return run_command(["git", "-C", str(repository), "-c", "core.quotePath=false", *args], check=check)
+    # path git prints equals the path a walkthrough names. Newlines stay as
+    # git wrote them, so a lone "\r" does not start a line git does not count.
+    return run_command(
+        ["git", "-C", str(repository), "-c", "core.quotePath=false", *args],
+        check=check,
+        preserve_newlines=True,
+    )
 
 
 def resolve_commit(repository: Path, revision: str) -> str:
@@ -779,6 +795,11 @@ def render_line_attributes(entry: AnnotatedLine, context: PageContext, has_notes
     return attributes
 
 
+def format_code_text(text: str) -> str:
+    """Return a code line for display, without the "\r" a CRLF file leaves on it."""
+    return text[:-1] if text.endswith("\r") else text
+
+
 def render_code_row(entry: AnnotatedLine, context: PageContext) -> str:
     """Return one code line as a row of the unified table."""
     line = entry.line
@@ -790,7 +811,7 @@ def render_code_row(entry: AnnotatedLine, context: PageContext) -> str:
         f'<td class="num">{format_line_number(line.new_line)}</td>'
         f'<td class="mark">{"?" if entry.note_ids else ""}</td>'
         f'<td class="sign">{SIGN_BY_LINE_KIND[line.kind]}</td>'
-        f'<td class="code">{escape_html(line.text)}</td>'
+        f'<td class="code">{escape_html(format_code_text(line.text))}</td>'
         "</tr>"
     )
 
@@ -813,7 +834,7 @@ def render_split_half(entry: AnnotatedLine | None, side: str, context: PageConte
         f'<span class="num">{format_line_number(number)}</span>'
         f'<span class="mark">{"?" if has_notes else ""}</span>'
         f'<span class="sign">{SIGN_BY_LINE_KIND[line.kind]}</span>'
-        f'<span class="code">{escape_html(line.text)}</span></td>'
+        f'<span class="code">{escape_html(format_code_text(line.text))}</span></td>'
     )
 
 

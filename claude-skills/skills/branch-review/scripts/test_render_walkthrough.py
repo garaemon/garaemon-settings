@@ -31,6 +31,7 @@ from render_walkthrough import (
     annotate_lines,
     assign_tones,
     build_context_lines,
+    count_new_lines,
     build_file_coverages,
     check_figures,
     check_walkthrough,
@@ -73,6 +74,53 @@ def extract_component_rules(page: str) -> list[str]:
     without_media = re.sub(r"@media[^{]*\{", "", style)
     rules = re.findall(r"([^{}]+)\{([^{}]*)\}", without_media)
     return [f"{selector.strip()} {{{body}}}" for selector, body in rules if ":root" not in selector]
+
+
+FORM_FEED_DIFF = """\
+@@ -1,2 +1,3 @@
+ (a)
++;; page\x0c break
+ (b)
+"""
+
+
+class GitLineCountTest(unittest.TestCase):
+    """Line numbers follow git, which ends a line at a newline and nowhere else."""
+
+    def test_should_number_line_after_form_feed_line_in_diff_as_git_does(self) -> None:
+        lines = parse_unified_diff(FORM_FEED_DIFF)
+
+        self.assertEqual(lines[2].new_line, 3)
+
+    def test_should_keep_form_feed_line_of_diff_as_one_line(self) -> None:
+        self.assertEqual(len(parse_unified_diff(FORM_FEED_DIFF)), 3)
+
+    def test_should_keep_line_separator_inside_one_context_line(self) -> None:
+        self.assertEqual(len(build_context_lines("a\u2028b\nc\n")), 2)
+
+    def test_should_keep_form_feed_inside_one_context_line(self) -> None:
+        self.assertEqual(len(build_context_lines("a\x0cb\n\x0c\nc\n")), 3)
+
+    def test_should_keep_lone_carriage_return_inside_one_context_line(self) -> None:
+        self.assertEqual(len(build_context_lines("a\rb\nc\n")), 2)
+
+    def test_should_keep_carriage_return_of_crlf_line_in_its_text(self) -> None:
+        self.assertEqual(build_context_lines("a\r\nb\r\n")[0].text, "a\r")
+
+    def test_should_count_last_line_without_newline(self) -> None:
+        self.assertEqual(len(build_context_lines("a\nb")), 2)
+
+    def test_should_render_crlf_line_without_carriage_return(self) -> None:
+        snapshot = build_sample_snapshot()
+        crlf_lines = tuple(
+            DiffLine(kind=line.kind, old_line=line.old_line, new_line=line.new_line, text=line.text + "\r")
+            for line in snapshot.lines_by_path["app.py"]
+        )
+        crlf_snapshot = RangeSnapshot(changes=snapshot.changes, lines_by_path={"app.py": crlf_lines})
+
+        page = render_html_page(build_sample_walkthrough(), crlf_snapshot, read_template(), "now", pathlib.Path("."))
+
+        self.assertNotIn("\r<", page)
 
 
 class ParseUnifiedDiffTest(unittest.TestCase):
@@ -823,6 +871,48 @@ class SpecialPathTest(unittest.TestCase):
         problems = check_walkthrough(walkthrough, self.read_snapshot("run.sh"))
 
         self.assertIn("run.sh changes no lines", problems[0])
+
+
+class SeparatorCharacterFileTest(unittest.TestCase):
+    """Build a repository with files holding form feeds and a lone carriage return."""
+
+    def setUp(self) -> None:
+        temporary_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary_directory.cleanup)
+        self.repository = pathlib.Path(temporary_directory.name)
+        run_git(self.repository, "init", "-q")
+        self.write_bytes("lisp.el", b"(a)\n\x0c\n(b)\n")
+        self.write_bytes("keep.el", b"(x)\x0c(y)\n\x0c\n(z)\n")
+        self.write_bytes("mac.txt", b"one\rtwo\n")
+        run_git(self.repository, "add", "lisp.el", "keep.el", "mac.txt")
+        run_git(self.repository, "commit", "-q", "-m", "base")
+        self.base = run_git(self.repository, "rev-parse", "HEAD")
+        self.write_bytes("lisp.el", b"(a)\n\x0c\n(b)\x0c (c)\n(d)\n")
+        self.write_bytes("mac.txt", b"one\rtwo\nthree\n")
+        run_git(self.repository, "add", "lisp.el", "mac.txt")
+        run_git(self.repository, "commit", "-q", "-m", "head")
+        self.head = run_git(self.repository, "rev-parse", "HEAD")
+
+    def write_bytes(self, path: str, content: bytes) -> None:
+        (self.repository / path).write_bytes(content)
+
+    def count_lines(self, path: str) -> int:
+        snapshot = read_range_snapshot(self.base, self.head, [path], self.repository)
+        return count_new_lines(snapshot.lines_by_path[path])
+
+    def test_should_count_changed_file_with_form_feed_as_git_does(self) -> None:
+        self.assertEqual(self.count_lines("lisp.el"), 4)
+
+    def test_should_count_unchanged_file_with_form_feeds_as_git_does(self) -> None:
+        self.assertEqual(self.count_lines("keep.el"), 3)
+
+    def test_should_count_changed_file_with_lone_carriage_return_as_git_does(self) -> None:
+        self.assertEqual(self.count_lines("mac.txt"), 2)
+
+    def test_should_keep_lone_carriage_return_in_line_text(self) -> None:
+        snapshot = read_range_snapshot(self.base, self.head, ["mac.txt"], self.repository)
+
+        self.assertEqual(snapshot.lines_by_path["mac.txt"][0].text, "one\rtwo")
 
 
 class MainTest(GitRepositoryTestCase):
