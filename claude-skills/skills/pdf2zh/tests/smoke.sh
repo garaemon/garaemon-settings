@@ -179,7 +179,8 @@ start_proxy_fixture() {
   docker run -d --rm --name "${PROXY_TEST_PROXY}" \
       --network "${PROXY_TEST_NETWORK}" --read-only \
       --entrypoint python "${IMAGE}" \
-      -I /app/egress_proxy.py --allow "${PROXY_TEST_UPSTREAM}:8000" >/dev/null
+      -I /app/egress_proxy.py --allow "${PROXY_TEST_UPSTREAM}:8000" \
+      --forward "9000=${PROXY_TEST_UPSTREAM}:8000" >/dev/null
   local attempt
   for attempt in $(seq 1 50); do
     if docker logs "${PROXY_TEST_PROXY}" 2>&1 | grep -q "listening"; then
@@ -228,12 +229,28 @@ test_proxy_rejects_plain_http() {
   echo "  OK"
 }
 
+test_proxy_forwards_fixed_port() {
+  echo "Test: egress proxy forwards a fixed port to its configured target"
+  local output
+  output=$(docker run --rm --network "${PROXY_TEST_NETWORK}" --entrypoint python \
+      "${IMAGE}" -I -c '
+import socket, sys
+sock = socket.create_connection((sys.argv[1], 9000), timeout=10)
+sock.sendall(b"GET / HTTP/1.0\r\n\r\n")
+print(sock.recv(4096).decode().splitlines()[0])
+' "${PROXY_TEST_PROXY}") || fail "client failed: ${output}"
+  grep -q "^HTTP/1.0 200" <<<"${output}" \
+    || fail "expected the upstream to answer 200 through the forward; got: ${output}"
+  echo "  OK"
+}
+
 run_proxy_tests() {
   trap stop_proxy_fixture EXIT
   start_proxy_fixture
   test_proxy_tunnels_allowed_target
   test_proxy_rejects_unlisted_target
   test_proxy_rejects_plain_http
+  test_proxy_forwards_fixed_port
   stop_proxy_fixture
   trap - EXIT
 }
