@@ -139,6 +139,12 @@ GitHub's PR page."
                 (magit-git-lines "log" "--reverse" "--format=%h%x00%s"
                                  (concat base ".." head)))))
 
+(defun my-forge-ediff-review--pr-diffstat (base head)
+  "Return the per-file diffstat alist between BASE and HEAD.
+See `my-forge-ediff-review-model-parse-numstat' for the shape."
+  (my-forge-ediff-review-model-parse-numstat
+   (or (magit-git-output "diff" "-z" "--numstat" base head) "")))
+
 (defun my-forge-ediff-review-start (pullreq)
   "Start an ediff-based review session for forge PULLREQ.
 Verifies that the PR commits are fetched, records the session, and
@@ -179,6 +185,8 @@ launches multi-file ediff between PR base and head."
                   :existing nil
                   :commits (my-forge-ediff-review--pr-commits
                             diff-base head-rev)
+                  :diffstat (my-forge-ediff-review--pr-diffstat
+                             diff-base head-rev)
                   :conversation (my-forge-ediff-review--posts-from-forge
                                  pullreq)
                   :pr-node-id nil
@@ -537,6 +545,16 @@ is redrawn immediately rather than waiting on the network."
 Bodies are word-wrapped to this width; the card grows wider only when a
 header (author and timestamp) does not fit."
   :type 'integer
+  :group 'my-forge-ediff-review)
+
+(defface my-forge-ediff-review-diffstat-added-face
+  '((t :inherit magit-diffstat-added))
+  "Face for the added line count after a path in the review sidebar."
+  :group 'my-forge-ediff-review)
+
+(defface my-forge-ediff-review-diffstat-deleted-face
+  '((t :inherit magit-diffstat-removed))
+  "Face for the deleted line count after a path in the review sidebar."
   :group 'my-forge-ediff-review)
 
 (defface my-forge-ediff-review-comment-face
@@ -1306,8 +1324,12 @@ so one long back-and-forth does not read as many separate ones."
   "Insert one sidebar line for FILE carrying its path as a text property.
 CURRENT-P highlights the file open in ediff; REVIEWED-P picks the box."
   (let* ((counts (my-forge-ediff-review--file-counts file))
+         (diffstat (alist-get file (plist-get my-forge-ediff-review--session
+                                              :diffstat)
+                              nil nil #'equal))
          (text (apply #'my-forge-ediff-review-model-format-file-line
-                      file current-p reviewed-p counts))
+                      file current-p reviewed-p
+                      (append counts (list diffstat))))
          (start (point)))
     (insert text "\n")
     (put-text-property start (point) 'my-forge-ediff-review-file file)

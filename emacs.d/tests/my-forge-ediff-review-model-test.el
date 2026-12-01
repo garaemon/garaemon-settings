@@ -212,6 +212,51 @@
                            (my-forge-ediff-review-model-format-file-line
                             "a.el" nil nil 0 0 0 0))))
 
+;;;; Diff stats
+
+(ert-deftest review-model-numstat-should-count-lines-per-file ()
+  (should (equal '(("a.el" :kind lines :added 12 :deleted 3))
+                 (my-forge-ediff-review-model-parse-numstat
+                  "12\t3\ta.el\0"))))
+
+(ert-deftest review-model-numstat-should-mark-binary-files ()
+  "git prints a dash for both counts when it cannot count lines."
+  (should (equal '(("logo.png" :kind binary))
+                 (my-forge-ediff-review-model-parse-numstat
+                  "-\t-\tlogo.png\0"))))
+
+(ert-deftest review-model-numstat-should-key-a-rename-by-its-new-path ()
+  "The sidebar lists a renamed file under its new path."
+  (should (equal '(("new.el" :kind lines :added 5 :deleted 1)
+                   ("b.el" :kind lines :added 1 :deleted 0))
+                 (my-forge-ediff-review-model-parse-numstat
+                  "5\t1\t\0old.el\0new.el\0001\t0\tb.el\0"))))
+
+(ert-deftest review-model-numstat-should-be-empty-for-no-output ()
+  (should-not (my-forge-ediff-review-model-parse-numstat "")))
+
+(ert-deftest review-model-file-line-should-put-the-diffstat-after-the-path ()
+  (should (equal "  [ ] a.el +12 -3 [2c]"
+                 (my-forge-ediff-review-model-format-file-line
+                  "a.el" nil nil 2 0 0 0
+                  '(:kind lines :added 12 :deleted 3)))))
+
+(ert-deftest review-model-file-line-should-say-bin-for-a-binary-file ()
+  (should (equal "  [ ] logo.png bin"
+                 (my-forge-ediff-review-model-format-file-line
+                  "logo.png" nil nil 0 0 0 0 '(:kind binary)))))
+
+(ert-deftest review-model-file-line-should-color-added-and-deleted-counts ()
+  (let ((line (my-forge-ediff-review-model-format-file-line
+               "a.el" nil nil 0 0 0 0
+               '(:kind lines :added 12 :deleted 3))))
+    (should (equal '(my-forge-ediff-review-diffstat-added-face
+                     my-forge-ediff-review-diffstat-deleted-face)
+                   (list (get-text-property (string-search "+" line)
+                                            'face line)
+                         (get-text-property (string-search "-3" line)
+                                            'face line))))))
+
 ;;;; Commit history
 
 (ert-deftest review-model-parse-commit-line-should-split-on-nul ()

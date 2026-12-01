@@ -131,19 +131,68 @@ left on a busy file is only what is worth reading."
         (concat " [" (mapconcat #'identity parts "/") "]")
       "")))
 
+(defun my-forge-ediff-review-model--diffstat-suffix (diffstat)
+  "Return the text after a sidebar path describing DIFFSTAT.
+DIFFSTAT is a plist from `my-forge-ediff-review-model-parse-numstat',
+or nil when the size of the change is unknown."
+  (pcase (plist-get diffstat :kind)
+    ('lines
+     (concat " "
+             (propertize (format "+%d" (plist-get diffstat :added))
+                         'face 'my-forge-ediff-review-diffstat-added-face)
+             " "
+             (propertize (format "-%d" (plist-get diffstat :deleted))
+                         'face 'my-forge-ediff-review-diffstat-deleted-face)))
+    ('binary " bin")
+    (_ "")))
+
 (defun my-forge-ediff-review-model-format-file-line
     (file current-p reviewed-p comment-count memo-count
-          &optional thread-count unresolved-count)
+          &optional thread-count unresolved-count diffstat)
   "Return the sidebar text line for FILE.
 CURRENT-P marks the file shown in ediff with a leading caret.
-REVIEWED-P selects the checkbox glyph.  COMMENT-COUNT, MEMO-COUNT,
-THREAD-COUNT and UNRESOLVED-COUNT are appended only when non-zero, so
-the discussion waiting in a file is visible before it is opened."
+REVIEWED-P selects the checkbox glyph.  DIFFSTAT, a plist from
+`my-forge-ediff-review-model-parse-numstat', follows the path to show
+how much the file changed.  COMMENT-COUNT, MEMO-COUNT, THREAD-COUNT and
+UNRESOLVED-COUNT are appended only when non-zero, so the discussion
+waiting in a file is visible before it is opened."
   (let ((pointer (if current-p "> " "  "))
         (checkbox (if reviewed-p "[x] " "[ ] ")))
     (concat pointer checkbox file
+            (my-forge-ediff-review-model--diffstat-suffix diffstat)
             (my-forge-ediff-review-model--counts-suffix
              comment-count memo-count thread-count unresolved-count))))
+
+;;;; Diff stats
+
+(defun my-forge-ediff-review-model--parse-numstat-counts (added deleted)
+  "Return the diffstat plist for the ADDED and DELETED fields of numstat.
+git prints a dash in both fields for a file whose lines it cannot count."
+  (if (equal added "-")
+      (list :kind 'binary)
+    (list :kind 'lines
+          :added (string-to-number added)
+          :deleted (string-to-number deleted))))
+
+(defun my-forge-ediff-review-model-parse-numstat (output)
+  "Return an alist mapping each changed path to its diffstat plist.
+OUTPUT is the text of `git diff -z --numstat'.  A diffstat is
+\(:kind lines :added N :deleted N) or (:kind binary).  A renamed file
+is keyed by its new path, which is how the sidebar lists it."
+  (let ((tokens (split-string output "\0" t))
+        (stats nil))
+    (while tokens
+      (let* ((fields (split-string (pop tokens) "\t"))
+             (counts (my-forge-ediff-review-model--parse-numstat-counts
+                      (nth 0 fields) (nth 1 fields)))
+             (listed-path (nth 2 fields))
+             ;; A rename leaves the path field empty and writes the old and
+             ;; the new path as the next two NUL-separated tokens.
+             (path (if (string-empty-p listed-path)
+                       (progn (pop tokens) (pop tokens))
+                     listed-path)))
+        (push (cons path counts) stats)))
+    (nreverse stats)))
 
 ;;;; Commit history
 
