@@ -670,7 +670,7 @@ const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const isLive = window.location.protocol === "http:";
 const STORAGE_KEY = "walkthrough:" + document.title;
 
-const byId = (id) => document.getElementById(id);
+const findById = (id) => document.getElementById(id);
 const listAll = (selector, root) => Array.prototype.slice.call((root || document).querySelectorAll(selector));
 const splitWords = (text) => (text ? text.split(" ") : []);
 const sharesAny = (first, second) => first.some((item) => second.indexOf(item) >= 0);
@@ -684,25 +684,25 @@ const state = {
   lastAppliedKey: "",
   scrollByMode: {},
   pinOrigin: null,
-  quietFocus: false,
+  isFocusQuiet: false,
   litPoint: "",
   paneMemory: null,
-  restorePane: false,
+  shouldRestorePane: false,
   returnTo: null,
 };
 
-function scrollBehavior() {
+function chooseScrollBehavior() {
   return reducedMotion.matches ? "auto" : "smooth";
 }
 
 function measureTopbar() {
-  document.documentElement.style.setProperty("--topbar-h", byId("topbar").offsetHeight + "px");
+  document.documentElement.style.setProperty("--topbar-h", findById("topbar").offsetHeight + "px");
 }
 
 function cloneNotes(row) {
   const fragment = document.createDocumentFragment();
   splitWords(row.getAttribute("data-notes")).forEach((noteId) => {
-    const clone = byId(noteId).cloneNode(true);
+    const clone = findById(noteId).cloneNode(true);
     clone.removeAttribute("id");
     fragment.appendChild(clone);
   });
@@ -719,7 +719,7 @@ function isCodeRow(row) {
   return Boolean(row) && Boolean(row.classList) && row.classList.contains("line");
 }
 
-function rowOf(line) {
+function findTableRow(line) {
   return line.tagName === "TR" ? line : line.closest("tr");
 }
 
@@ -740,8 +740,6 @@ function readIdeaName(pointId) {
   return { key: row.querySelector(".point-key").textContent, title: row.querySelector(".idea-title").textContent };
 }
 
-// Selections name what the reader asked for; resolving one lists every
-// element that belongs to it, so all views light up the same things.
 // A selection names one idea; resolving it lists the excerpts, steps and
 // files that show the idea's code.
 function resolveFocus(selection) {
@@ -788,7 +786,7 @@ function appendTitlePart(parent, className, text) {
 }
 
 function showDetailTitle(kindText, nameText, lineText, fullText) {
-  const titleElement = byId("detail-title");
+  const titleElement = findById("detail-title");
   titleElement.textContent = "";
   titleElement.title = fullText || "";
   appendTitlePart(titleElement, "kind", kindText);
@@ -803,7 +801,7 @@ function describeSelectionTitle(selection) {
 }
 
 function updateCloseButton() {
-  const close = byId("detail-close");
+  const close = findById("detail-close");
   if (state.mode === "top-down") {
     close.hidden = !state.pinned;
     close.textContent = "\u2039 Overview";
@@ -816,16 +814,16 @@ function updateCloseButton() {
 // Every excerpt starts open; the pane remembers which ones the reader
 // folded and where it was scrolled, per idea.
 function openExcerpts(selection, shown) {
-  const key = selectionKey(selection);
+  const key = buildSelectionKey(selection);
   if (key === state.lastAppliedKey) { return; }
   state.lastAppliedKey = key;
   const memory = state.paneMemory;
-  const restore = state.restorePane && memory && memory.key === key;
-  state.restorePane = false;
-  shown.forEach((excerpt) => { excerpt.open = !restore || memory.closed.indexOf(excerpt.id) < 0; });
-  const top = restore ? memory.scrollTop : 0;
-  byId("detail-body").scrollTop = top;
-  if (restore) { window.requestAnimationFrame(() => { byId("detail-body").scrollTop = top; }); }
+  const shouldRestore = state.shouldRestorePane && memory && memory.key === key;
+  state.shouldRestorePane = false;
+  shown.forEach((excerpt) => { excerpt.open = !shouldRestore || memory.closed.indexOf(excerpt.id) < 0; });
+  const top = shouldRestore ? memory.scrollTop : 0;
+  findById("detail-body").scrollTop = top;
+  if (shouldRestore) { window.requestAnimationFrame(() => { findById("detail-body").scrollTop = top; }); }
 }
 
 function showExplainPane(selection, focus) {
@@ -856,12 +854,12 @@ function showIdeaNavigation(selection) {
   const ideas = listIdeaIds();
   const index = ideas.indexOf(selection.id);
   const isLast = index === ideas.length - 1;
-  byId("prev-idea").disabled = index <= 0;
-  byId("next-idea").title = isLast ? "Back to overview (j)" : "Next idea (j)";
-  byId("prev-idea").title = "Previous idea (k)";
-  byId("next-idea").querySelector(".nav-word").textContent = isLast ? "Back to overview " : "Next idea ";
+  findById("prev-idea").disabled = index <= 0;
+  findById("next-idea").title = isLast ? "Back to overview (j)" : "Next idea (j)";
+  findById("prev-idea").title = "Previous idea (k)";
+  findById("next-idea").querySelector(".nav-word").textContent = isLast ? "Back to overview " : "Next idea ";
   const next = isLast ? null : readIdeaName(ideas[index + 1]);
-  byId("next-idea-end").textContent = next ? "Next idea " + next.key + ": " + next.title + " \u2192" : "Back to overview";
+  findById("next-idea-end").textContent = next ? "Next idea " + next.key + ": " + next.title + " \u2192" : "Back to overview";
 }
 
 // Moves to the previous or next idea; past the last one the reader is back
@@ -878,7 +876,7 @@ function stepIdea(delta) {
   pinSelection({ kind: "point", id: ideas[target] }, false, state.pinOrigin);
 }
 
-function selectionKey(selection) {
+function buildSelectionKey(selection) {
   return selection ? selection.kind + ":" + selection.id : "";
 }
 
@@ -892,7 +890,7 @@ function showSelection(selection) {
     showExplainPane(selection, focus);
     const title = describeSelectionTitle(selection);
     showDetailTitle(title[0], title[1]);
-    byId("detail").setAttribute("data-selection", selectionKey(selection));
+    findById("detail").setAttribute("data-selection", buildSelectionKey(selection));
     updateCloseButton();
     fitFlowchart();
   }
@@ -903,8 +901,8 @@ function showSelection(selection) {
 // A cheap guard: the pane and the rail must name the pinned idea.
 function checkSelectionInvariant() {
   if (state.mode !== "top-down") { return; }
-  const expected = selectionKey(state.pinned);
-  const shownKey = byId("detail").getAttribute("data-selection") || "";
+  const expected = buildSelectionKey(state.pinned);
+  const shownKey = findById("detail").getAttribute("data-selection") || "";
   const current = listAll("#idea-list .idea-row.is-current").map((row) => "point:" + row.getAttribute("data-point"));
   const railKey = current.length === 1 ? current[0] : current.length === 0 ? "" : "several";
   if (shownKey !== expected || (state.pinned && railKey !== expected)) {
@@ -921,13 +919,13 @@ function applyPinnedLayout() {
 
 // The diff layout controls sit in the header of whichever code is on screen.
 function placeCodeControls() {
-  const controls = byId("code-controls");
-  const home = state.mode === "top-down" ? byId("pane-tools") : byId("difflist-head");
+  const controls = findById("code-controls");
+  const home = state.mode === "top-down" ? findById("pane-tools") : findById("difflist-head");
   if (controls.parentElement !== home) { home.appendChild(controls); }
-  byId("pane-tools").hidden = state.mode !== "top-down" && !isLive;
+  findById("pane-tools").hidden = state.mode !== "top-down" && !isLive;
 }
 
-function pinSelection(selection, fromKeyboard, origin) {
+function pinSelection(selection, isFromKeyboard, origin) {
   // Clicking the pinned idea again keeps it; Esc and "Overview" unpin.
   state.pinned = selection;
   state.returnTo = null;
@@ -935,7 +933,7 @@ function pinSelection(selection, fromKeyboard, origin) {
   lightLinked("");
   applyPinnedLayout();
   showSelection(state.pinned);
-  if (state.pinned && fromKeyboard) { byId("detail-body").focus({ preventScroll: true }); }
+  if (state.pinned && isFromKeyboard) { findById("detail-body").focus({ preventScroll: true }); }
 }
 
 function clearSelection() {
@@ -943,14 +941,14 @@ function clearSelection() {
   state.pinned = null;
   state.pinOrigin = null;
   state.returnTo = null;
-  byId("restore-note").hidden = true;
+  findById("restore-note").hidden = true;
   applyPinnedLayout();
   showSelection(null);
   if (origin && document.contains(origin)) {
     // Returning focus must not light the item it lands on.
-    state.quietFocus = true;
+    state.isFocusQuiet = true;
     origin.focus({ preventScroll: true });
-    state.quietFocus = false;
+    state.isFocusQuiet = false;
   }
 }
 
@@ -985,7 +983,7 @@ function isAimingAtPane() {
   const dy = last.y - first.y;
   const elapsed = Math.max(8, Math.min(50, last.t - first.t));
   if (Math.hypot(dx, dy) / elapsed < TRAVEL_SPEED) { return false; }
-  const pane = byId("detail").getBoundingClientRect();
+  const pane = findById("detail").getBoundingClientRect();
   if (pane.width === 0 || pane.height === 0) { return false; }
   if (last.x < pane.left && rayHitsRange(last.x, pane.left, dx, last.y, dy, pane.top, pane.bottom)) { return true; }
   if (last.x > pane.right && rayHitsRange(last.x, pane.right, dx, last.y, dy, pane.top, pane.bottom)) { return true; }
@@ -993,7 +991,7 @@ function isAimingAtPane() {
   return last.y > pane.bottom && rayHitsRange(last.y, pane.bottom, dy, last.x, dx, pane.left, pane.right);
 }
 
-function render(action) {
+function scheduleHoverRender(action) {
   hover.render = action;
   if (hover.frame) { return; }
   hover.frame = window.requestAnimationFrame(() => {
@@ -1018,7 +1016,7 @@ function handleTopDownPointer(target) {
   if (state.pinned) { return; }
   const selection = readSelectable(target);
   const pointId = selection ? selection.id : "";
-  if (pointId !== state.litPoint) { render(() => lightLinked(pointId)); }
+  if (pointId !== state.litPoint) { scheduleHoverRender(() => lightLinked(pointId)); }
 }
 
 function handleBottomUpPointer(target) {
@@ -1027,7 +1025,7 @@ function handleBottomUpPointer(target) {
   const row = target.closest("#difflist .line");
   if (isCodeRow(row)) {
     window.clearTimeout(hover.revertTimer);
-    if (row !== state.shownRow) { render(() => showChain(row)); }
+    if (row !== state.shownRow) { scheduleHoverRender(() => showChain(row)); }
     return;
   }
   if (state.pinnedRow && state.shownRow !== state.pinnedRow) { scheduleRevert(() => showChain(state.pinnedRow)); }
@@ -1054,10 +1052,10 @@ function handleSelectableClick(event) {
   const selection = readSelectable(event.target);
   if (!selection || state.mode !== "top-down") { return false; }
   cancelHover();
-  const fromKeyboard = event.detail === 0;
-  if (event.target.closest("#diagram-dialog")) { byId("diagram-dialog").close(); }
-  const origin = state.pinOrigin || (fromKeyboard ? event.target.closest("[tabindex], button") : null);
-  pinSelection(selection, fromKeyboard, origin);
+  const isFromKeyboard = event.detail === 0;
+  if (event.target.closest("#diagram-dialog")) { findById("diagram-dialog").close(); }
+  const origin = state.pinOrigin || (isFromKeyboard ? event.target.closest("[tabindex], button") : null);
+  pinSelection(selection, isFromKeyboard, origin);
   return true;
 }
 
@@ -1067,7 +1065,7 @@ function handleReadingClick(event) {
   if (event.target.closest("#next-idea, #next-idea-end")) { stepIdea(1); return true; }
   if (event.target.closest(".browse-all")) {
     event.preventDefault();
-    switchMode("bottom-up", { push: true });
+    switchMode("bottom-up", { shouldPush: true });
     return true;
   }
   return false;
@@ -1078,7 +1076,7 @@ function handleReadingClick(event) {
 function expandFile(section) {
   const toggle = section.querySelector(".file-toggle");
   toggle.setAttribute("aria-expanded", "true");
-  byId(toggle.getAttribute("aria-controls")).hidden = false;
+  findById(toggle.getAttribute("aria-controls")).hidden = false;
 }
 
 function findFileSection(path) {
@@ -1118,28 +1116,29 @@ function revealRow(row) {
   if (body && body.hidden) { setHunkOpen(body.previousElementSibling, true); }
 }
 
-// Remembers which excerpts are open and where the pane was scrolled, so a
-// trip to the full diff, a mode switch or a reload comes back to the place.
+// Remembers which excerpts the reader folded and where the pane was
+// scrolled, so a trip to the full diff, a mode switch or a reload comes back
+// to the place.
 function rememberPane() {
   if (state.mode !== "top-down" || !state.pinned) { return; }
   state.paneMemory = {
-    key: selectionKey(state.pinned),
+    key: buildSelectionKey(state.pinned),
     closed: listShownExcerpts().filter((excerpt) => !excerpt.open).map((excerpt) => excerpt.id),
-    scrollTop: byId("detail-body").scrollTop,
+    scrollTop: findById("detail-body").scrollTop,
   };
 }
 
 function showDiffBack() {
-  const back = byId("diff-back");
+  const back = findById("diff-back");
   back.hidden = !state.returnTo;
-  if (state.returnTo) { byId("diff-back-button").textContent = "\u2190 Back to " + state.returnTo; }
+  if (state.returnTo) { findById("diff-back-button").textContent = "\u2190 Back to " + state.returnTo; }
 }
 
 function returnFromFullDiff() {
   state.returnTo = null;
   showDiffBack();
-  state.restorePane = true;
-  switchMode("top-down", { push: true });
+  state.shouldRestorePane = true;
+  switchMode("top-down", { shouldPush: true });
 }
 
 function openInFullDiff(path, line, isOldLine) {
@@ -1149,16 +1148,16 @@ function openInFullDiff(path, line, isOldLine) {
     rememberPane();
     state.returnTo = describeSelectionTitle(state.pinned).join(" \u00b7 ");
   }
-  switchMode(state.mode === "review" ? "review" : "bottom-up", { keepScroll: true, push: true });
+  switchMode(state.mode === "review" ? "review" : "bottom-up", { shouldKeepScroll: true, shouldPush: true });
   showDiffBack();
   expandFile(section);
   const row = line ? findRowByLine(section, line, isOldLine) : null;
   if (row) {
     revealRow(row);
     pinRow(row, true);
-    row.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+    row.scrollIntoView({ block: "start", behavior: chooseScrollBehavior() });
   } else {
-    section.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+    section.scrollIntoView({ block: "start", behavior: chooseScrollBehavior() });
   }
 }
 
@@ -1180,8 +1179,8 @@ function describeRow(row) {
 function showChainCards(steps, points) {
   listAll(".chain-step").forEach((card) => { card.hidden = steps.indexOf(card.getAttribute("data-step")) < 0; });
   listAll(".chain-point").forEach((card) => { card.hidden = points.indexOf(card.getAttribute("data-point")) < 0; });
-  byId("chain-steps-label").hidden = steps.length === 0;
-  byId("chain-points-label").hidden = points.length === 0;
+  findById("chain-steps-label").hidden = steps.length === 0;
+  findById("chain-points-label").hidden = points.length === 0;
   lightPage({ points: points, steps: steps, excerpts: [], files: [] });
 }
 
@@ -1205,11 +1204,11 @@ function showChain(row) {
   listAll("#difflist .line.same-step, #difflist .line.hovered").forEach((other) => other.classList.remove("same-step", "hovered"));
   const steps = row ? splitWords(row.getAttribute("data-steps")) : [];
   const points = row ? splitWords(row.getAttribute("data-points")) : [];
-  const notes = byId("chain-notes");
+  const notes = findById("chain-notes");
   notes.textContent = "";
-  byId("chain-location").textContent = row ? describeRow(row) + (steps.length ? "" : " — no step explains this line") : "";
-  byId("chain-empty").hidden = Boolean(row);
-  byId("chain").hidden = !row;
+  findById("chain-location").textContent = row ? describeRow(row) + (steps.length ? "" : " — no step explains this line") : "";
+  findById("chain-empty").hidden = Boolean(row);
+  findById("chain").hidden = !row;
   showChainCards(steps, points);
   if (!row) { return; }
   row.classList.add("hovered");
@@ -1223,15 +1222,15 @@ function keepRowAboveSheet(row) {
   if (wideLayout.matches) { return; }
   const box = row.getBoundingClientRect();
   const sheetTop = window.innerHeight * 0.32;
-  const topbar = byId("topbar").offsetHeight;
+  const topbar = findById("topbar").offsetHeight;
   if (box.top < topbar + 8 || box.bottom > sheetTop - 8) {
     window.scrollBy({ top: box.top - Math.max(topbar + 12, sheetTop - box.height - 48), behavior: "auto" });
   }
 }
 
-function pinRow(row, keep) {
+function pinRow(row, shouldKeep) {
   if (state.pinnedRow) { state.pinnedRow.classList.remove("pinned"); }
-  state.pinnedRow = keep || row !== state.pinnedRow ? row : null;
+  state.pinnedRow = shouldKeep || row !== state.pinnedRow ? row : null;
   if (state.pinnedRow) { state.pinnedRow.classList.add("pinned"); }
   document.body.classList.toggle("sheet-open", Boolean(state.pinnedRow) && !wideLayout.matches);
   showChain(state.pinnedRow || row);
@@ -1246,7 +1245,7 @@ function handleDiffClick(event) {
   if (toggle) {
     const isOpen = toggle.getAttribute("aria-expanded") === "true";
     toggle.setAttribute("aria-expanded", String(!isOpen));
-    byId(toggle.getAttribute("aria-controls")).hidden = isOpen;
+    findById(toggle.getAttribute("aria-controls")).hidden = isOpen;
     return true;
   }
   const show = event.target.closest(".hunk-show");
@@ -1260,14 +1259,14 @@ function handleDiffClick(event) {
   const row = event.target.closest("#difflist .line");
   if (!isCodeRow(row)) { return false; }
   pinRow(row);
-  if (state.pinnedRow && state.mode === "review") { byId("review-text").focus({ preventScroll: true }); }
+  if (state.pinnedRow && state.mode === "review") { findById("review-text").focus({ preventScroll: true }); }
   return true;
 }
 
 // Notes: hovering or focusing a noted line shows its note right below the
 // line, starting at the code column so the "?" marks of the next lines stay
 // visible; it flips above the line when the pane has no room below.
-const popover = byId("popover");
+const popover = findById("popover");
 
 function hidePopover() {
   popover.hidden = true;
@@ -1275,7 +1274,7 @@ function hidePopover() {
 }
 
 function showPopover(row) {
-  const pane = byId("detail-body").getBoundingClientRect();
+  const pane = findById("detail-body").getBoundingClientRect();
   const rowBox = row.getBoundingClientRect();
   const codeLeft = row.querySelector(".code").getBoundingClientRect().left;
   const left = Math.max(pane.left + 8, Math.min(codeLeft + 4, pane.right - 260));
@@ -1291,63 +1290,62 @@ function showPopover(row) {
 }
 
 function isNotePinned(row) {
-  const next = rowOf(row).nextElementSibling;
+  const next = findTableRow(row).nextElementSibling;
   return Boolean(next) && next.classList.contains("note-row");
 }
 
 function toggleNote(row) {
   if (isNotePinned(row)) {
-    rowOf(row).nextElementSibling.remove();
+    findTableRow(row).nextElementSibling.remove();
     return;
   }
   const noteRow = document.createElement("tr");
   noteRow.className = "note-row";
   const cell = document.createElement("td");
-  cell.colSpan = rowOf(row).cells.length;
+  cell.colSpan = findTableRow(row).cells.length;
   const wrap = document.createElement("div");
   wrap.className = "note-sticky";
   wrap.style.setProperty("--scroll-w", row.closest(".scroll").clientWidth + "px");
   wrap.appendChild(cloneNotes(row));
   cell.appendChild(wrap);
   noteRow.appendChild(cell);
-  rowOf(row).after(noteRow);
+  findTableRow(row).after(noteRow);
   hidePopover();
 }
 
-function noteRowAt(target) {
+function findUnpinnedNoteRow(target) {
   const row = target.closest ? target.closest("#explain-pane .line.has-note") : null;
   return row && !isNotePinned(row) ? row : null;
 }
 
 function fitMotivation() {
-  const text = byId("why-text");
-  byId("why-more").hidden = text.scrollHeight <= text.clientHeight + 1 && !text.classList.contains("is-expanded");
+  const text = findById("why-text");
+  findById("why-more").hidden = text.scrollHeight <= text.clientHeight + 1 && !text.classList.contains("is-expanded");
 }
 
 function toggleMotivation() {
-  const text = byId("why-text");
+  const text = findById("why-text");
   const expanded = text.classList.toggle("is-expanded");
-  byId("why-more").textContent = expanded ? "Show less" : "Read more";
-  byId("why-more").setAttribute("aria-expanded", String(expanded));
+  findById("why-more").textContent = expanded ? "Show less" : "Read more";
+  findById("why-more").setAttribute("aria-expanded", String(expanded));
 }
 
 function openLightbox(thumb) {
   const image = thumb.querySelector("img");
-  byId("lightbox-image").src = image.src;
-  byId("lightbox-image").alt = image.alt;
-  byId("lightbox-caption").textContent = image.alt;
-  byId("lightbox").showModal();
+  findById("lightbox-image").src = image.src;
+  findById("lightbox-image").alt = image.alt;
+  findById("lightbox-caption").textContent = image.alt;
+  findById("lightbox").showModal();
 }
 
-// The inline flowchart scales to its pane, but never beyond MAX_FLOW_SCALE,
-// so a small diagram does not turn into giant text.
-// The flowchart shows at its drawn size, shrunk to the column; when that
-// makes its text unreadable it becomes a thumbnail that opens enlarged.
+// The flowchart grows up to MAX_FLOW_SCALE and shrinks to its column; when
+// shrinking makes its text unreadable it becomes a thumbnail that opens
+// enlarged.
 function fitFlowchart() {
-  const flow = byId("flow");
+  const flow = findById("flow");
   const svg = flow.querySelector("svg");
   if (!svg) {
-    byId("diagram-open").hidden = true;
+    findById("diagram-open").hidden = true;
     return;
   }
   svg.style.width = Number(svg.getAttribute("width")) * MAX_FLOW_SCALE + "px";
@@ -1355,17 +1353,17 @@ function fitFlowchart() {
   const scale = svg.getBoundingClientRect().width / Number(svg.getAttribute("width"));
   const isThumb = scale * FLOW_FONT_PX < MIN_READABLE_PX;
   flow.classList.toggle("is-thumb", isThumb);
-  byId("diagram-open").hidden = !isThumb;
+  findById("diagram-open").hidden = !isThumb;
 }
 
 function openDiagramDialog() {
-  const figure = byId("flow").querySelector(".diagram");
+  const figure = findById("flow").querySelector(".diagram");
   if (!figure) { return; }
   const copy = figure.cloneNode(true);
   copy.querySelector("svg").setAttribute("style", "");
-  byId("diagram-dialog-slot").textContent = "";
-  byId("diagram-dialog-slot").appendChild(copy);
-  byId("diagram-dialog").showModal();
+  findById("diagram-dialog-slot").textContent = "";
+  findById("diagram-dialog-slot").appendChild(copy);
+  findById("diagram-dialog").showModal();
 }
 
 // Diff layout: split (old left, new right) unless the reader chose unified
@@ -1385,19 +1383,19 @@ function chooseCodeView(view) {
 }
 
 function applyCodeViews() {
-  let narrowed = false;
+  let isNarrowed = false;
   ["difflist", "explain-pane"].forEach((id) => {
-    const container = byId(id);
+    const container = findById(id);
     const width = container.clientWidth;
     if (width === 0) { return; }
     const isSplit = codeView.preference === "split" && wideLayout.matches && width >= MIN_SPLIT_WIDTH;
-    narrowed = narrowed || (codeView.preference === "split" && !isSplit);
+    isNarrowed = isNarrowed || (codeView.preference === "split" && !isSplit);
     if (container.classList.contains("split-on") !== isSplit) { switchContainerView(container, isSplit); }
   });
   listAll(".view-toggle button").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.getAttribute("data-view") === codeView.preference));
   });
-  byId("view-note").hidden = !narrowed;
+  findById("view-note").hidden = !isNarrowed;
 }
 
 // Moves the pinned line to the matching line of the other table, so a
@@ -1420,14 +1418,14 @@ function switchContainerView(container, isSplit) {
   if (isLive && container.id === "difflist") { markCommentedRows(server.messages); }
 }
 
-// Modes share one selection, each remembers its scroll position, and every
-// mode change is a history entry, so Back and Forward switch modes.
+// Each mode keeps its own selection and scroll position, and every mode
+// change is a history entry, so Back and Forward switch modes.
 const modes = ["top-down", "bottom-up", "review"];
 
 function switchMode(mode, options) {
   const settings = options || {};
-  const allowed = modes.indexOf(mode) >= 0 && (mode !== "review" || isLive);
-  const chosen = allowed ? mode : modes[0];
+  const isAllowed = modes.indexOf(mode) >= 0 && (mode !== "review" || isLive);
+  const chosen = isAllowed ? mode : modes[0];
   if (chosen === state.mode) { return; }
   state.scrollByMode[state.mode] = window.scrollY;
   rememberPane();
@@ -1441,11 +1439,11 @@ function switchMode(mode, options) {
     button.setAttribute("tabindex", isSelected ? "0" : "-1");
   });
   if (window.location.hash.slice(1) !== chosen) {
-    window.history[settings.push ? "pushState" : "replaceState"](null, "", "#" + chosen);
+    window.history[settings.shouldPush ? "pushState" : "replaceState"](null, "", "#" + chosen);
   }
   hidePopover();
   carrySelection(chosen);
-  if (!settings.keepScroll) { window.scrollTo(0, state.scrollByMode[chosen] || 0); }
+  if (!settings.shouldKeepScroll) { window.scrollTo(0, state.scrollByMode[chosen] || 0); }
   measureTopbar();
 }
 
@@ -1453,7 +1451,7 @@ function carrySelection(mode) {
   document.body.classList.remove("sheet-open");
   applyPinnedLayout();
   if (mode === "top-down") {
-    state.restorePane = state.restorePane || Boolean(state.paneMemory && state.paneMemory.key === selectionKey(state.pinned));
+    state.shouldRestorePane = state.shouldRestorePane || Boolean(state.paneMemory && state.paneMemory.key === buildSelectionKey(state.pinned));
     state.lastAppliedKey = "";
     showSelection(state.pinned);
     return;
@@ -1506,10 +1504,10 @@ function restoreState(record) {
   state.paneMemory = record.paneMemory && record.paneMemory.closed ? record.paneMemory : null;
   const pinned = record.pinned && record.pinned.kind === "point" && listIdeaIds().indexOf(record.pinned.id) >= 0 ? record.pinned : null;
   if (pinned && state.mode === "top-down") {
-    state.restorePane = true;
+    state.shouldRestorePane = true;
     pinSelection(pinned);
-    byId("restore-note").hidden = false;
-    window.setTimeout(() => { byId("restore-note").hidden = true; }, 6000);
+    findById("restore-note").hidden = false;
+    window.setTimeout(() => { findById("restore-note").hidden = true; }, 6000);
   } else if (pinned) {
     state.pinned = pinned;
   }
@@ -1523,12 +1521,12 @@ function handleTabKey(event) {
   event.preventDefault();
   const next = tabs[(index + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
   next.focus();
-  switchMode(next.getAttribute("data-mode"), { push: true });
+  switchMode(next.getAttribute("data-mode"), { shouldPush: true });
 }
 
 function handleEscape() {
   hidePopover();
-  if (byId("ask").hidden === false && document.activeElement && document.activeElement.closest("#ask")) { setAskOpen(false); return; }
+  if (findById("ask").hidden === false && document.activeElement && document.activeElement.closest("#ask")) { setAskOpen(false); return; }
   if (state.mode === "top-down") { clearSelection(); } else { pinRow(null); }
   document.body.classList.remove("sheet-open");
   updateCloseButton();
@@ -1597,7 +1595,7 @@ function handleFocusIn(event) {
       showPopover(target);
       return;
     }
-    const selection = state.pinned || state.quietFocus ? null : readSelectable(target);
+    const selection = state.pinned || state.isFocusQuiet ? null : readSelectable(target);
     lightLinked(selection ? selection.id : "");
   } else if (isCodeRow(target)) {
     showChain(target);
@@ -1616,7 +1614,7 @@ function handleClick(event) {
     const mode = tab.getAttribute("data-mode");
     // The Overview tab also leads back from an idea to the overview.
     if (mode === "top-down" && state.mode === "top-down" && state.pinned) { clearSelection(); return; }
-    switchMode(mode, { push: true });
+    switchMode(mode, { shouldPush: true });
     return;
   }
   if (event.target.closest("#detail-close")) { handleEscape(); return; }
@@ -1631,13 +1629,13 @@ function handleClick(event) {
 
 function handleMouseOver(event) {
   if (state.mode !== "top-down" || !event.target.closest) { return; }
-  const row = noteRowAt(event.target);
+  const row = findUnpinnedNoteRow(event.target);
   if (row) { showPopover(row); } else if (!event.target.closest("#popover")) { hidePopover(); }
 }
 
 // Typing: Ask and Review talk to the local server; a page opened from a
 // file hides both, and a server that goes away is reported and stays so.
-const server = { alive: true, pollTimer: 0, lastThreadText: "", firstVersion: null, messages: [], scrollAsk: false, seenReplies: null, staleDismissed: false };
+const server = { isAlive: true, pollTimer: 0, lastThreadText: "", firstVersion: null, messages: [], shouldScrollAsk: false, seenReplies: null, isStaleDismissed: false };
 
 function readSelection() {
   if (state.mode === "top-down") {
@@ -1670,18 +1668,18 @@ function describeTarget(target) {
 
 function describeAskContext() {
   const label = describeTarget(readSelection());
-  byId("ask-context").textContent = "About: " + (label || "the whole change. Open an idea or click a line to narrow the question.");
+  findById("ask-context").textContent = "About: " + (label || "the whole change. Open an idea or click a line to narrow the question.");
 }
 
 function describeReviewTarget() {
-  byId("review-location").textContent = state.pinnedRow ? describeRow(state.pinnedRow) : "Click a line to comment on it.";
+  findById("review-location").textContent = state.pinnedRow ? describeRow(state.pinnedRow) : "Click a line to comment on it.";
   updateSendButtons();
 }
 
 function updateSendButtons() {
-  byId("ask-send").disabled = !server.alive || !byId("ask-text").value.trim();
-  byId("review-add").disabled = !server.alive || !state.pinnedRow || !byId("review-text").value.trim();
-  byId("review-finish").disabled = !server.alive;
+  findById("ask-send").disabled = !server.isAlive || !findById("ask-text").value.trim();
+  findById("review-add").disabled = !server.isAlive || !state.pinnedRow || !findById("review-text").value.trim();
+  findById("review-finish").disabled = !server.isAlive;
 }
 
 function postJson(path, payload) {
@@ -1695,14 +1693,14 @@ function postJson(path, payload) {
 function sendMessage(kind, textarea, stateElement) {
   const text = textarea.value.trim();
   const selection = readSelection() || {};
-  if (!text || !server.alive) { return; }
+  if (!text || !server.isAlive) { return; }
   postJson("/messages", {
     kind: kind, text: text, path: selection.path || null, line: selection.line || null,
     old_line: selection.oldLine || null, step: selection.step || null, point: selection.point || null,
   }).then(() => {
     textarea.value = "";
     stateElement.textContent = kind === "comment" ? "Comment added. Claude receives it when you finish the review." : "";
-    server.scrollAsk = kind === "question";
+    server.shouldScrollAsk = kind === "question";
     updateSendButtons();
     refreshThread();
   }).catch(reportServerGone);
@@ -1715,8 +1713,8 @@ function countPendingComments() {
 function finishReview() {
   const count = countPendingComments();
   postJson("/finish", {}).then(() => {
-    byId("review-confirm").hidden = true;
-    byId("review-state").textContent = count
+    findById("review-confirm").hidden = true;
+    findById("review-state").textContent = count
       ? "Review sent: " + count + (count === 1 ? " comment" : " comments") + ". Replies appear under each comment."
       : "Approval sent to Claude.";
     refreshThread();
@@ -1728,8 +1726,8 @@ function requestFinish() {
     finishReview();
     return;
   }
-  byId("review-confirm").hidden = false;
-  byId("review-approve").focus();
+  findById("review-confirm").hidden = false;
+  findById("review-approve").focus();
 }
 
 function buildMessageElement(message) {
@@ -1738,7 +1736,7 @@ function buildMessageElement(message) {
   const where = document.createElement("p");
   where.className = "where";
   where.appendChild(document.createTextNode(describeTarget(message) || "the whole change"));
-  if (message.kind === "comment" && message.pending && server.alive) {
+  if (message.kind === "comment" && message.pending && server.isAlive) {
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "link-button";
@@ -1773,13 +1771,13 @@ function buildReplyElement(message) {
   }
   const status = document.createElement("p");
   status.className = "state";
-  status.textContent = !server.alive ? "No reply: the local server has stopped."
+  status.textContent = !server.isAlive ? "No reply: the local server has stopped."
     : message.pending ? "Sent when you finish the review." : "Waiting for Claude...";
   return status;
 }
 
 function insertCommentRow(row, message) {
-  const tableRow = rowOf(row);
+  const tableRow = findTableRow(row);
   const anchor = tableRow.nextElementSibling && tableRow.nextElementSibling.classList.contains("note-row") ? tableRow.nextElementSibling : tableRow;
   const commentRow = document.createElement("tr");
   commentRow.className = "comment-row";
@@ -1812,18 +1810,18 @@ function markCommentedRows(messages) {
 }
 
 function showThread(messages) {
-  const askThread = byId("ask-thread");
-  const reviewThread = byId("review-thread");
-  const ask = byId("ask");
+  const askThread = findById("ask-thread");
+  const reviewThread = findById("review-thread");
+  const ask = findById("ask");
   const keepAskScroll = ask.scrollTop;
   askThread.textContent = "";
   reviewThread.textContent = "";
   messages.forEach((message) => {
     (message.kind === "comment" ? reviewThread : askThread).appendChild(buildMessageElement(message));
   });
-  if (server.scrollAsk) {
+  if (server.shouldScrollAsk) {
     ask.scrollTop = ask.scrollHeight;
-    server.scrollAsk = false;
+    server.shouldScrollAsk = false;
   } else {
     ask.scrollTop = keepAskScroll;
   }
@@ -1832,16 +1830,16 @@ function showThread(messages) {
 
 function noteUnreadReplies(messages) {
   const replied = messages.filter((message) => message.kind === "question" && message.reply_html !== null).length;
-  if (server.seenReplies !== null && replied > server.seenReplies && byId("ask").hidden) { byId("ask-unread").hidden = false; }
+  if (server.seenReplies !== null && replied > server.seenReplies && findById("ask").hidden) { findById("ask-unread").hidden = false; }
   server.seenReplies = replied;
 }
 
 function refreshThread() {
-  if (!server.alive) { return; }
+  if (!server.isAlive) { return; }
   fetch("/thread").then((response) => response.text()).then((text) => {
     const thread = JSON.parse(text);
     if (server.firstVersion === null) { server.firstVersion = thread.page_version; }
-    if (thread.page_version !== server.firstVersion && !server.staleDismissed) { byId("stale-banner").hidden = false; }
+    if (thread.page_version !== server.firstVersion && !server.isStaleDismissed) { findById("stale-banner").hidden = false; }
     if (text === server.lastThreadText) { return; }
     server.lastThreadText = text;
     server.messages = thread.messages;
@@ -1851,16 +1849,16 @@ function refreshThread() {
 }
 
 function reportServerGone() {
-  if (!server.alive) { return; }
-  server.alive = false;
+  if (!server.isAlive) { return; }
+  server.isAlive = false;
   window.clearInterval(server.pollTimer);
-  const banner = byId("server-banner");
+  const banner = findById("server-banner");
   banner.textContent = "The local server has stopped, so Ask and Review are off. Everything else on this page still works.";
   banner.hidden = false;
   window.setTimeout(() => { banner.hidden = true; }, 8000);
-  byId("server-status").hidden = false;
-  byId("ask-state").textContent = "The local server has stopped.";
-  byId("review-state").textContent = "The local server has stopped.";
+  findById("server-status").hidden = false;
+  findById("ask-state").textContent = "The local server has stopped.";
+  findById("review-state").textContent = "The local server has stopped.";
   showThread(server.messages);
   updateSendButtons();
   measureTopbar();
@@ -1878,18 +1876,18 @@ function describeAskSnippet() {
 }
 
 function setAskOpen(isOpen) {
-  const body = byId("detail-body");
+  const body = findById("detail-body");
   if (isOpen && !document.body.classList.contains("ask-open")) { state.paneScrollBeforeAsk = body.scrollTop; }
-  const snippet = byId("ask-snippet");
+  const snippet = findById("ask-snippet");
   snippet.textContent = isOpen ? describeAskSnippet() : "";
   snippet.hidden = !snippet.textContent;
-  byId("ask").hidden = !isOpen;
+  findById("ask").hidden = !isOpen;
   document.body.classList.toggle("ask-open", isOpen);
-  byId("pane-tab-ask").setAttribute("aria-selected", String(isOpen));
-  byId("pane-tab-explain").setAttribute("aria-selected", String(!isOpen));
+  findById("pane-tab-ask").setAttribute("aria-selected", String(isOpen));
+  findById("pane-tab-explain").setAttribute("aria-selected", String(!isOpen));
   if (isOpen) {
-    byId("ask-unread").hidden = true;
-    byId("ask-text").focus({ preventScroll: true });
+    findById("ask-unread").hidden = true;
+    findById("ask-text").focus({ preventScroll: true });
     if (!wideLayout.matches) { document.body.classList.add("sheet-open"); }
   } else if (typeof state.paneScrollBeforeAsk === "number") {
     const top = state.paneScrollBeforeAsk;
@@ -1899,30 +1897,30 @@ function setAskOpen(isOpen) {
 
 function startTyping() {
   document.body.classList.add("live");
-  const sendQuestion = () => sendMessage("question", byId("ask-text"), byId("ask-state"));
-  const addComment = () => { if (state.pinnedRow) { sendMessage("comment", byId("review-text"), byId("review-state")); } };
-  byId("ask-send").addEventListener("click", sendQuestion);
-  byId("review-add").addEventListener("click", addComment);
-  byId("review-finish").addEventListener("click", requestFinish);
-  byId("review-approve").addEventListener("click", finishReview);
-  byId("review-cancel").addEventListener("click", () => { byId("review-confirm").hidden = true; });
-  byId("pane-tab-ask").addEventListener("click", () => setAskOpen(true));
-  byId("pane-tab-explain").addEventListener("click", () => setAskOpen(false));
+  const sendQuestion = () => sendMessage("question", findById("ask-text"), findById("ask-state"));
+  const addComment = () => { if (state.pinnedRow) { sendMessage("comment", findById("review-text"), findById("review-state")); } };
+  findById("ask-send").addEventListener("click", sendQuestion);
+  findById("review-add").addEventListener("click", addComment);
+  findById("review-finish").addEventListener("click", requestFinish);
+  findById("review-approve").addEventListener("click", finishReview);
+  findById("review-cancel").addEventListener("click", () => { findById("review-confirm").hidden = true; });
+  findById("pane-tab-ask").addEventListener("click", () => setAskOpen(true));
+  findById("pane-tab-explain").addEventListener("click", () => setAskOpen(false));
   [["ask-text", sendQuestion], ["review-text", addComment]].forEach((pair) => {
-    byId(pair[0]).addEventListener("input", updateSendButtons);
-    byId(pair[0]).addEventListener("keydown", (event) => {
+    findById(pair[0]).addEventListener("input", updateSendButtons);
+    findById(pair[0]).addEventListener("keydown", (event) => {
       if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { pair[1](); }
     });
   });
-  byId("stale-reload").addEventListener("click", () => window.location.reload());
-  byId("stale-dismiss").addEventListener("click", () => { server.staleDismissed = true; byId("stale-banner").hidden = true; });
+  findById("stale-reload").addEventListener("click", () => window.location.reload());
+  findById("stale-dismiss").addEventListener("click", () => { server.isStaleDismissed = true; findById("stale-banner").hidden = true; });
   refreshThread();
   server.pollTimer = window.setInterval(refreshThread, 3000);
 }
 
 function start() {
   measureTopbar();
-  new ResizeObserver(measureTopbar).observe(byId("topbar"));
+  new ResizeObserver(measureTopbar).observe(findById("topbar"));
   document.addEventListener("pointermove", handlePointerMove);
   document.addEventListener("click", handleClick);
   document.addEventListener("keydown", handleKeydown);
@@ -1930,20 +1928,20 @@ function start() {
   document.addEventListener("focusout", handleFocusOut);
   document.addEventListener("mouseover", handleMouseOver);
   document.documentElement.addEventListener("mouseleave", () => { if (state.mode === "top-down") { lightLinked(""); } });
-  byId("detail-body").addEventListener("scroll", hidePopover);
-  byId("why-more").addEventListener("click", toggleMotivation);
-  byId("diagram-open").addEventListener("click", openDiagramDialog);
-  byId("wrap-toggle").addEventListener("change", (event) => document.body.classList.toggle("wrap-lines", event.target.checked));
+  findById("detail-body").addEventListener("scroll", hidePopover);
+  findById("why-more").addEventListener("click", toggleMotivation);
+  findById("diagram-open").addEventListener("click", openDiagramDialog);
+  findById("wrap-toggle").addEventListener("change", (event) => document.body.classList.toggle("wrap-lines", event.target.checked));
   window.addEventListener("resize", () => { fitMotivation(); fitFlowchart(); });
-  new ResizeObserver(fitFlowchart).observe(byId("overview"));
+  new ResizeObserver(fitFlowchart).observe(findById("overview"));
   const viewObserver = new ResizeObserver(() => window.requestAnimationFrame(applyCodeViews));
-  viewObserver.observe(byId("difflist"));
-  viewObserver.observe(byId("detail-body"));
+  viewObserver.observe(findById("difflist"));
+  viewObserver.observe(findById("detail-body"));
   window.addEventListener("pagehide", () => { rememberPane(); saveState(); });
   document.addEventListener("toggle", (event) => {
     if (event.target.matches && event.target.matches("details.excerpt")) { rememberPane(); }
   }, true);
-  byId("detail-body").addEventListener("scroll", () => { if (state.paneMemory && state.pinned && state.mode === "top-down") { state.paneMemory.scrollTop = byId("detail-body").scrollTop; } });
+  findById("detail-body").addEventListener("scroll", () => { if (state.paneMemory && state.pinned && state.mode === "top-down") { state.paneMemory.scrollTop = findById("detail-body").scrollTop; } });
   window.addEventListener("hashchange", () => switchMode(window.location.hash.slice(1)));
   wideLayout.addEventListener("change", () => { document.body.classList.remove("sheet-open"); applyPinnedLayout(); applyCodeViews(); });
   fitFlowchart();

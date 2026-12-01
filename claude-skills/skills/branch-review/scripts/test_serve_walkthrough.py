@@ -10,8 +10,13 @@ import io
 import json
 import os
 import pathlib
+import signal
+import socket
+import subprocess
+import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -23,6 +28,7 @@ from serve_walkthrough import (
     COMMENT_KIND,
     FINISH_KIND,
     QUESTION_KIND,
+    SERVER_GONE_EXIT_STATUS,
     SERVER_INFO_NAME,
     append_message,
     build_thread,
@@ -108,7 +114,7 @@ class SelectDeliverableTest(DirectoryTestCase):
     def test_should_report_finished_review_without_comments(self) -> None:
         self.add(FINISH_KIND)
 
-        self.assertTrue(select_deliverable(self.directory).review_finished)
+        self.assertTrue(select_deliverable(self.directory).is_review_finished)
 
     def test_should_not_deliver_a_message_twice(self) -> None:
         self.add(QUESTION_KIND)
@@ -120,7 +126,7 @@ class SelectDeliverableTest(DirectoryTestCase):
         self.add(FINISH_KIND)
         mark_delivered(self.directory, select_deliverable(self.directory))
 
-        self.assertFalse(select_deliverable(self.directory).review_finished)
+        self.assertFalse(select_deliverable(self.directory).is_review_finished)
 
 
 class RetractTest(DirectoryTestCase):
@@ -183,14 +189,24 @@ class ReplyTest(DirectoryTestCase):
         self.assertTrue(build_thread(self.directory)["messages"][0]["pending"])
 
 
+def start_and_reap() -> int:
+    """Return the id of a process that has already exited."""
+    process = subprocess.Popen([sys.executable, "-c", "pass"])
+    process.wait()
+    return process.pid
+
+
 class WaitForMessagesTest(DirectoryTestCase):
+    def write_server_info(self, process_id: int) -> None:
+        (self.directory / SERVER_INFO_NAME).write_text(json.dumps({"pid": process_id}), encoding="utf-8")
+
     def test_should_report_closed_when_no_server_runs(self) -> None:
         result = wait_for_messages(self.directory, sleep=lambda seconds: None)
 
         self.assertEqual(result["status"], "closed")
 
     def test_should_return_question_while_server_runs(self) -> None:
-        (self.directory / SERVER_INFO_NAME).write_text("{}", encoding="utf-8")
+        self.write_server_info(os.getpid())
         self.add(QUESTION_KIND, "Why 3?")
 
         result = wait_for_messages(self.directory, sleep=lambda seconds: None)
@@ -199,13 +215,27 @@ class WaitForMessagesTest(DirectoryTestCase):
 
     def test_should_not_return_the_same_question_again(self) -> None:
         self.add(QUESTION_KIND)
-        (self.directory / SERVER_INFO_NAME).write_text("{}", encoding="utf-8")
+        self.write_server_info(os.getpid())
         wait_for_messages(self.directory, sleep=lambda seconds: None)
         (self.directory / SERVER_INFO_NAME).unlink()
 
         result = wait_for_messages(self.directory, sleep=lambda seconds: None)
 
         self.assertEqual(result["status"], "closed")
+
+    def test_should_report_gone_when_server_process_died(self) -> None:
+        self.write_server_info(start_and_reap())
+
+        result = wait_for_messages(self.directory, sleep=lambda seconds: None)
+
+        self.assertEqual(result["status"], "gone")
+
+    def test_should_report_gone_when_server_info_names_no_process(self) -> None:
+        (self.directory / SERVER_INFO_NAME).write_text("{}", encoding="utf-8")
+
+        result = wait_for_messages(self.directory, sleep=lambda seconds: None)
+
+        self.assertEqual(result["status"], "gone")
 
 
 class HttpTest(DirectoryTestCase):
@@ -331,6 +361,42 @@ class HttpTest(DirectoryTestCase):
     def test_should_answer_unknown_path_with_404(self) -> None:
         self.assertEqual(self.request("/etc/passwd").status, 404)
 
+    def test_should_refuse_get_with_foreign_host_header(self) -> None:
+        response = self.request("/thread", headers={"Host": "attacker.example"})
+
+        self.assertEqual(response.status, 403)
+
+    def test_should_refuse_post_with_foreign_host_header(self) -> None:
+        response = self.request(
+            "/messages", {"kind": QUESTION_KIND, "text": "x"}, {"Host": "attacker.example"}
+        )
+
+        self.assertEqual(response.status, 403)
+
+    def test_should_accept_get_with_localhost_host_header(self) -> None:
+        port = self.server.server_address[1]
+
+        response = self.request("/thread", headers={"Host": f"localhost:{port}"})
+
+        self.assertEqual(response.status, 200)
+
+    def test_should_accept_post_from_own_origin(self) -> None:
+        origin = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+        response = self.request("/messages", {"kind": QUESTION_KIND, "text": "x"}, {"Origin": origin})
+
+        self.assertEqual(response.status, 200)
+
+    def test_should_answer_while_another_connection_sends_nothing(self) -> None:
+        silent = socket.create_connection(("127.0.0.1", self.server.server_address[1]))
+        self.addCleanup(silent.close)
+        time.sleep(0.2)
+
+        with urllib.request.urlopen(self.base_url + "/thread", timeout=2) as response:
+            status = response.status
+
+        self.assertEqual(status, 200)
+
 
 class MainTest(DirectoryTestCase):
     def run_main(self, *arguments: str) -> CommandResult:
@@ -362,6 +428,36 @@ class MainTest(DirectoryTestCase):
         result = self.run_main("wait", str(self.directory))
 
         self.assertEqual(json.loads(result.output)["status"], "closed")
+
+    def test_should_exit_with_gone_status_when_server_died(self) -> None:
+        (self.directory / SERVER_INFO_NAME).write_text(json.dumps({"pid": start_and_reap()}), encoding="utf-8")
+
+        result = self.run_main("wait", str(self.directory))
+
+        self.assertEqual(result.exit_status, SERVER_GONE_EXIT_STATUS)
+
+
+class ServeProcessTest(DirectoryTestCase):
+    def start_serving(self) -> subprocess.Popen[bytes]:
+        (self.directory / HTML_REPORT_NAME).write_text("<p>page</p>", encoding="utf-8")
+        script = pathlib.Path(serve_walkthrough.__file__)
+        process = subprocess.Popen(
+            [sys.executable, str(script), "serve", str(self.directory)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(process.kill)
+        deadline = time.monotonic() + 10
+        while not (self.directory / SERVER_INFO_NAME).exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return process
+
+    def test_should_remove_server_info_when_terminated(self) -> None:
+        process = self.start_serving()
+
+        process.send_signal(signal.SIGTERM)
+        process.wait(timeout=10)
+
+        self.assertFalse((self.directory / SERVER_INFO_NAME).exists())
 
 
 if __name__ == "__main__":

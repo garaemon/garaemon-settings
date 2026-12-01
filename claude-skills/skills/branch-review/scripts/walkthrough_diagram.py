@@ -242,7 +242,7 @@ def validate_diagram(diagram: Any, point_ids: frozenset[str], where: str) -> Non
     require_unique([f"{edge['from']} -> {edge['to']}" for edge in edges], "edge", where)
 
 
-def sign(value: int) -> int:
+def compute_sign(value: int) -> int:
     """Return -1, 0 or 1 by the sign of value."""
     return (value > 0) - (value < 0)
 
@@ -262,8 +262,8 @@ def plan_edge_route(
     """Return the route of an edge: the simplest shape that passes no other node."""
     cells = frozenset(f"{node['column']},{node['row']}" for node in nodes)
     column, row = source["column"], source["row"]
-    column_step = sign(target["column"] - column)
-    row_step = sign(target["row"] - row)
+    column_step = compute_sign(target["column"] - column)
+    row_step = compute_sign(target["row"] - row)
     row_is_free = is_run_free(cells, row, column, target["column"], along_row=True)
     column_is_free = is_run_free(cells, column, row, target["row"], along_row=False)
     target_column_channel = target["column"] if column_step > 0 else target["column"] + 1
@@ -292,7 +292,7 @@ def measure_label_width(label: str | None) -> float:
     return float(math.ceil(measure_text_units(label) * EDGE_UNIT_PIXELS + 2 * LABEL_PADDING_X))
 
 
-def size_channels(
+def measure_channel_sizes(
     count: int, interior_size: float, routes: Sequence[EdgeRoute], labels: Sequence[str | None], axis: str
 ) -> list[float]:
     """Return the size of each of the count + 1 channels along one axis.
@@ -330,17 +330,17 @@ def build_node_box(column_centers: Sequence[float], row_centers: Sequence[float]
     return Box(left=left, top=top, right=left + NODE_WIDTH, bottom=top + NODE_HEIGHT)
 
 
-def center_of(box: Box) -> Point:
+def locate_center(box: Box) -> Point:
     """Return the center of a box."""
     return Point(x=(box.left + box.right) / 2, y=(box.top + box.bottom) / 2)
 
 
-def side_x(box: Box, direction: int) -> float:
+def locate_side_x(box: Box, direction: int) -> float:
     """Return the x of the box side facing direction (1 is right, -1 is left)."""
     return box.right if direction > 0 else box.left
 
 
-def side_y(box: Box, direction: int) -> float:
+def locate_side_y(box: Box, direction: int) -> float:
     """Return the y of the box side facing direction (1 is down, -1 is up)."""
     return box.bottom if direction > 0 else box.top
 
@@ -350,11 +350,11 @@ def trace_edge_points(
     column_step: int, row_step: int,
 ) -> list[Point]:
     """Return the corners of an edge from the source side to the target side."""
-    start, end = center_of(source), center_of(target)
+    start, end = locate_center(source), locate_center(target)
     if route.kind == "straight" and row_step == 0:
-        return [Point(side_x(source, column_step), start.y), Point(side_x(target, -column_step), end.y)]
+        return [Point(locate_side_x(source, column_step), start.y), Point(locate_side_x(target, -column_step), end.y)]
     if route.kind == "straight":
-        return [Point(start.x, side_y(source, row_step)), Point(end.x, side_y(target, -row_step))]
+        return [Point(start.x, locate_side_y(source, row_step)), Point(end.x, locate_side_y(target, -row_step))]
     if route.kind == "detour-row":
         return [Point(start.x, source.top), Point(start.x, channel_y),
                 Point(end.x, channel_y), Point(end.x, target.top)]
@@ -362,14 +362,14 @@ def trace_edge_points(
         return [Point(source.right, start.y), Point(channel_x, start.y),
                 Point(channel_x, end.y), Point(target.right, end.y)]
     if route.kind == "elbow-horizontal":
-        return [Point(side_x(source, column_step), start.y), Point(channel_x, start.y),
-                Point(channel_x, end.y), Point(side_x(target, -column_step), end.y)]
+        return [Point(locate_side_x(source, column_step), start.y), Point(channel_x, start.y),
+                Point(channel_x, end.y), Point(locate_side_x(target, -column_step), end.y)]
     if route.kind == "elbow-vertical":
-        return [Point(start.x, side_y(source, row_step)), Point(start.x, channel_y),
-                Point(end.x, channel_y), Point(end.x, side_y(target, -row_step))]
-    return [Point(side_x(source, column_step), start.y), Point(channel_x, start.y),
+        return [Point(start.x, locate_side_y(source, row_step)), Point(start.x, channel_y),
+                Point(end.x, channel_y), Point(end.x, locate_side_y(target, -row_step))]
+    return [Point(locate_side_x(source, column_step), start.y), Point(channel_x, start.y),
             Point(channel_x, channel_y), Point(end.x, channel_y),
-            Point(end.x, side_y(target, -row_step))]
+            Point(end.x, locate_side_y(target, -row_step))]
 
 
 def place_label(route: EdgeRoute, points: Sequence[Point], label: str | None,
@@ -399,8 +399,8 @@ def layout_diagram(diagram: Mapping[str, Any]) -> DiagramLayout:
     labels = [edge.get("label") for edge in edges]
     column_count = max(node["column"] for node in nodes) + 1
     row_count = max(node["row"] for node in nodes) + 1
-    column_sizes = size_channels(column_count, COLUMN_GAP, routes, labels, "column")
-    row_sizes = size_channels(row_count, ROW_GAP, routes, labels, "row")
+    column_sizes = measure_channel_sizes(column_count, COLUMN_GAP, routes, labels, "column")
+    row_sizes = measure_channel_sizes(row_count, ROW_GAP, routes, labels, "row")
     column_centers = locate_channel_centers(column_sizes, NODE_WIDTH)
     row_centers = locate_channel_centers(row_sizes, NODE_HEIGHT)
     box_by_id = {
@@ -415,7 +415,7 @@ def layout_diagram(diagram: Mapping[str, Any]) -> DiagramLayout:
         channel_y = row_centers[route.row_channel] if route.row_channel is not None else 0.0
         points = trace_edge_points(
             route, box_by_id[edge["from"]], box_by_id[edge["to"]], channel_x, channel_y,
-            sign(target["column"] - source["column"]), sign(target["row"] - source["row"]),
+            compute_sign(target["column"] - source["column"]), compute_sign(target["row"] - source["row"]),
         )
         laid_out_edges.append(LaidOutEdge(
             source_id=edge["from"], target_id=edge["to"], points=tuple(points), label=label,
@@ -448,7 +448,7 @@ def format_point_key(tone: str) -> str:
 def render_node(node: LaidOutNode, tone_by_point: Mapping[str, str]) -> str:
     """Return one node as an SVG group; a node tied to a point carries its tone and key."""
     box = node.box
-    center = center_of(box)
+    center = locate_center(box)
     first_baseline = center.y - (len(node.lines) - 1) * NODE_LINE_HEIGHT / 2 + NODE_FONT_SIZE / 3
     spans = "".join(
         f'<tspan x="{format_number(center.x)}" y="{format_number(first_baseline + index * NODE_LINE_HEIGHT)}">'
@@ -497,7 +497,7 @@ def render_edge_label(edge: LaidOutEdge) -> str:
     if edge.label_box is None or edge.label is None:
         return ""
     box = edge.label_box
-    center = center_of(box)
+    center = locate_center(box)
     return (
         f'<rect class="diagram-label-bg" x="{format_number(box.left)}" y="{format_number(box.top)}" '
         f'width="{format_number(box.right - box.left)}" height="{LABEL_HEIGHT}" rx="3" fill="none"/>'

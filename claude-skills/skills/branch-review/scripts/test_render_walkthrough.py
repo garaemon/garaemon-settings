@@ -351,6 +351,37 @@ class CheckWalkthroughTest(unittest.TestCase):
 
         self.assertIn("missing.py", problems[0])
 
+    def check_excerpt_of_change(self, change: FileChange) -> list[str]:
+        snapshot = build_sample_snapshot()
+        with_change = RangeSnapshot(changes=(*snapshot.changes, change), lines_by_path=snapshot.lines_by_path)
+        return self.check_with_excerpt_fields_on(with_change, path=change.path)
+
+    def check_with_excerpt_fields_on(self, snapshot: RangeSnapshot, **fields: Any) -> list[str]:
+        walkthrough = build_sample_walkthrough()
+        walkthrough["steps"][0]["excerpts"][0].update(fields)
+        return check_walkthrough(walkthrough, snapshot)
+
+    def test_should_report_excerpt_of_binary_file_as_binary(self) -> None:
+        problems = self.check_excerpt_of_change(
+            FileChange(path="logo.png", status="A", additions=0, deletions=0, is_binary=True)
+        )
+
+        self.assertIn("logo.png is a binary file", problems[0])
+
+    def test_should_report_excerpt_of_deleted_file_as_deleted(self) -> None:
+        problems = self.check_excerpt_of_change(
+            FileChange(path="old.py", status="D", additions=0, deletions=3, is_binary=False)
+        )
+
+        self.assertIn("old.py is deleted", problems[0])
+
+    def test_should_report_excerpt_of_file_without_changed_lines(self) -> None:
+        problems = self.check_excerpt_of_change(
+            FileChange(path="run.sh", status="M", additions=0, deletions=0, is_binary=False)
+        )
+
+        self.assertIn("run.sh changes no lines", problems[0])
+
     def test_should_report_range_past_end_of_file(self) -> None:
         problems = self.check_with_excerpt_fields(end_line=99)
 
@@ -523,11 +554,11 @@ class RenderHtmlPageTest(unittest.TestCase):
     def test_should_mark_block_with_only_added_lines_as_one_sided(self) -> None:
         snapshot = build_sample_snapshot()
         added = (DiffLine(kind="add", old_line=None, new_line=1, text="new"),)
-        one_sided = RangeSnapshot(changes=snapshot.changes, lines_by_path={"app.py": added})
+        one_sided_snapshot = RangeSnapshot(changes=snapshot.changes, lines_by_path={"app.py": added})
         walkthrough = build_sample_walkthrough()
         walkthrough["steps"][0]["excerpts"][0].update(start_line=1, end_line=1, notes=[])
 
-        page = render_html_page(walkthrough, one_sided, read_template(), "now", pathlib.Path("."))
+        page = render_html_page(walkthrough, one_sided_snapshot, read_template(), "now", pathlib.Path("."))
 
         self.assertIn('<div class="scroll one-sided"><table class="diff unified">', page)
 
@@ -746,6 +777,61 @@ class ReadRangeSnapshotTest(GitRepositoryTestCase):
         snapshot = self.read_snapshot("old.py")
 
         self.assertNotIn("old.py", snapshot.lines_by_path)
+
+
+class SpecialPathTest(unittest.TestCase):
+    """Build a repository whose head adds files with unusual names and changes a mode."""
+
+    NON_ASCII_PATH = "caf\u00e9.py"
+    QUOTED_PATH = 'say"hi".py'
+
+    def setUp(self) -> None:
+        temporary_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary_directory.cleanup)
+        self.repository = pathlib.Path(temporary_directory.name)
+        run_git(self.repository, "init", "-q")
+        (self.repository / "run.sh").write_text("echo hi\n", encoding="utf-8")
+        run_git(self.repository, "add", "run.sh")
+        run_git(self.repository, "commit", "-q", "-m", "base")
+        self.base = run_git(self.repository, "rev-parse", "HEAD")
+        for path in (self.NON_ASCII_PATH, self.QUOTED_PATH):
+            (self.repository / path).write_text("value = 1\n", encoding="utf-8")
+            run_git(self.repository, "add", path)
+        run_git(self.repository, "update-index", "--chmod=+x", "run.sh")
+        run_git(self.repository, "commit", "-q", "-m", "head")
+        self.head = run_git(self.repository, "rev-parse", "HEAD")
+
+    def read_snapshot(self, *paths: str) -> RangeSnapshot:
+        return read_range_snapshot(self.base, self.head, paths, self.repository)
+
+    def test_should_report_non_ascii_path_as_written(self) -> None:
+        paths = [change.path for change in self.read_snapshot().changes]
+
+        self.assertIn(self.NON_ASCII_PATH, paths)
+
+    def test_should_report_path_with_quote_as_written(self) -> None:
+        paths = [change.path for change in self.read_snapshot().changes]
+
+        self.assertIn(self.QUOTED_PATH, paths)
+
+    def test_should_read_lines_of_non_ascii_path(self) -> None:
+        snapshot = self.read_snapshot(self.NON_ASCII_PATH)
+
+        self.assertEqual(snapshot.lines_by_path[self.NON_ASCII_PATH][0].text, "value = 1")
+
+    def test_should_count_mode_only_change_as_changed_file(self) -> None:
+        self.assertIn(
+            FileChange(path="run.sh", status="M", additions=0, deletions=0, is_binary=False),
+            self.read_snapshot().changes,
+        )
+
+    def test_should_report_excerpt_of_mode_only_change(self) -> None:
+        walkthrough = build_sample_walkthrough()
+        walkthrough["steps"][0]["excerpts"][0].update(path="run.sh", start_line=1, end_line=1, notes=[])
+
+        problems = check_walkthrough(walkthrough, self.read_snapshot("run.sh"))
+
+        self.assertIn("run.sh changes no lines", problems[0])
 
 
 class MainTest(GitRepositoryTestCase):

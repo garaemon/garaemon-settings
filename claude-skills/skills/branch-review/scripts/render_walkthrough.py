@@ -13,12 +13,12 @@ pr-walkthrough skill writes the JSON; this script reads the code from git.
       "pull_request": "https://github.com/octo/repo/pull/12",
       "base": "1a2b3c4",
       "head": "5d6e7f8",
+      "summary": "One line of at most 160 characters that names the change.",
       "motivation": {
         "text": "Why the change is needed, in markdown.",
         "figures": [{"path": "before.png", "caption": "Uploads fail at noon."}]
       },
       "approach": {
-        "summary": "The idea in 1-3 sentences, in markdown.",
         "points": [
           {"id": "bound", "title": "Bound the retries", "text": "Markdown."}
         ],
@@ -48,7 +48,8 @@ pr-walkthrough skill writes the JSON; this script reads the code from git.
       "skipped": [{"path": "uv.lock", "reason": "Generated lockfile."}]
     }
 
-"title", "base", "head", "motivation", "approach" and "steps" are required.
+"title", "base", "head", "summary", "motivation", "approach" and "steps" are
+required. "summary" heads the overview and must be one line.
 "base" and "head" are the two revisions of the range, as git names them. An
 approach point is one idea of the design; every step names the points it
 implements, and every point needs a step. The page gives each point a color
@@ -65,6 +66,8 @@ so the page cannot show code that differs from the change. Before writing it
 checks what a schema-valid file can still get wrong:
 
   - an excerpt path that "head" does not contain, or lines past the file end
+  - an excerpt of a binary file, a deleted file, or a change with no changed
+    lines, such as a mode change; such a file can only be "skipped"
   - a note outside its excerpt
   - an excerpt longer than MAX_EXCERPT_LINE_COUNT lines
   - a changed file that no excerpt shows and "skipped" does not list
@@ -94,7 +97,13 @@ from pathlib import Path
 from typing import Any
 
 from commands import run_command
-from render_review import escape_html, render_inline_markdown, render_markdown_subset, substitute_template
+from render_review import (
+    escape_html,
+    find_repository_root,
+    render_inline_markdown,
+    render_markdown_subset,
+    substitute_template,
+)
 from walkthrough_diagram import format_point_key, render_diagram_svg
 from walkthrough_schema import validate_walkthrough
 
@@ -182,14 +191,14 @@ def parse_unified_diff(diff_text: str) -> list[DiffLine]:
     lines: list[DiffLine] = []
     old_line = 0
     new_line = 0
-    inside_hunk = False
+    is_inside_hunk = False
     for raw_line in diff_text.splitlines():
         header_match = HUNK_HEADER_PATTERN.match(raw_line)
         if header_match:
             old_line, new_line = int(header_match.group(1)), int(header_match.group(2))
-            inside_hunk = True
+            is_inside_hunk = True
             continue
-        kind = LINE_KIND_BY_PREFIX.get(raw_line[:1]) if inside_hunk else None
+        kind = LINE_KIND_BY_PREFIX.get(raw_line[:1]) if is_inside_hunk else None
         if kind is None:
             continue
         lines.append(
@@ -260,9 +269,29 @@ def list_excerpt_paths(walkthrough: Mapping[str, Any]) -> list[str]:
     return list(dict.fromkeys(paths))
 
 
+def has_no_changed_lines(change: FileChange) -> bool:
+    """Return whether a text change has no hunk: a mode change or an empty file."""
+    return not change.is_binary and change.additions == 0 and change.deletions == 0
+
+
+def describe_unexcerptable_change(change: FileChange) -> str | None:
+    """Return why the range's change to a file cannot be excerpted, or None when it can."""
+    if change.is_binary:
+        return f'{change.path} is a binary file; list it under "skipped" instead'
+    if change.status == DELETED_STATUS:
+        return f'{change.path} is deleted in the head revision; list it under "skipped" instead'
+    if has_no_changed_lines(change):
+        return f'{change.path} changes no lines (only its mode, or it is empty); list it under "skipped" instead'
+    return None
+
+
 def check_excerpt(excerpt: Mapping[str, Any], snapshot: RangeSnapshot, where: str) -> list[str]:
     """Return the problems of one excerpt; empty when git can show it as written."""
     path, start_line, end_line = excerpt["path"], excerpt["start_line"], excerpt["end_line"]
+    change = next((candidate for candidate in snapshot.changes if candidate.path == path), None)
+    reason = describe_unexcerptable_change(change) if change is not None else None
+    if reason is not None:
+        return [f"{where}: {reason}"]
     lines = snapshot.lines_by_path.get(path)
     if lines is None:
         return [f"{where}: {path} is not a text file in the head revision"]
@@ -316,7 +345,9 @@ def check_walkthrough(walkthrough: Mapping[str, Any], snapshot: RangeSnapshot) -
 
 def run_git(repository: Path, *args: str, check: bool = True) -> str:
     """Run git inside the repository and return its stdout."""
-    return run_command(["git", "-C", str(repository), *args], check=check)
+    # core.quotePath=false keeps non-ASCII bytes of a path as they are, so a
+    # path git prints equals the path a walkthrough names.
+    return run_command(["git", "-C", str(repository), "-c", "core.quotePath=false", *args], check=check)
 
 
 def resolve_commit(repository: Path, revision: str) -> str:
@@ -328,15 +359,16 @@ def read_changes(repository: Path, base: str, head: str) -> tuple[FileChange, ..
     """Return every file the range touched.
 
     Renames are reported as a deletion plus an addition, so each path maps to
-    one side of the range.
+    one side of the range. Paths are read NUL-separated (-z), so git prints
+    them unquoted, whatever characters they hold.
     """
-    range_arguments = ("--no-renames", "--no-ext-diff", base, head)
-    status_by_path: dict[str, str] = {}
-    for row in run_git(repository, "diff", "--name-status", *range_arguments).splitlines():
-        status, _, path = row.partition("\t")
-        status_by_path[path] = status
+    range_arguments = ("-z", "--no-renames", "--no-ext-diff", base, head)
+    status_fields = run_git(repository, "diff", "--name-status", *range_arguments).split("\0")
+    status_by_path = dict(zip(status_fields[1::2], status_fields[0::2]))
     changes: list[FileChange] = []
-    for row in run_git(repository, "diff", "--numstat", *range_arguments).splitlines():
+    for row in run_git(repository, "diff", "--numstat", *range_arguments).split("\0"):
+        if not row:
+            continue
         additions, deletions, path = row.split("\t", 2)
         # git prints "-" for both counts of a binary file.
         is_binary = additions == "-"
@@ -356,7 +388,7 @@ def read_file_lines(
     repository: Path, base: str, head: str, path: str, change: FileChange | None
 ) -> tuple[DiffLine, ...] | None:
     """Return the lines of one file at head, or None when head has no such text file."""
-    if change is not None and (change.is_binary or change.status == DELETED_STATUS):
+    if change is not None and describe_unexcerptable_change(change) is not None:
         return None
     if change is None:
         if not run_git(repository, "cat-file", "-t", f"{head}:{path}", check=False).startswith("blob"):
@@ -571,9 +603,9 @@ def list_excerpt_references(walkthrough: Mapping[str, Any]) -> list[ExcerptRefer
 def list_line_points(line: DiffLine, covering: Sequence[ExcerptReference]) -> tuple[str, ...]:
     """Return the points a line serves: its note's points when the note names them."""
     points: list[str] = []
-    for ref in covering:
-        narrowed = ref.note_points_by_line.get(line.new_line) if line.new_line is not None else None
-        points.extend(narrowed or ref.point_ids)
+    for reference in covering:
+        narrowed = reference.note_points_by_line.get(line.new_line) if line.new_line is not None else None
+        points.extend(narrowed or reference.point_ids)
     return tuple(dict.fromkeys(points))
 
 
@@ -586,14 +618,14 @@ def annotate_lines(
     """
     annotated: list[AnnotatedLine] = []
     for line, anchor in zip(lines, anchor_deletions(lines)):
-        covering = [ref for ref in references if ref.start_line <= anchor <= ref.end_line]
+        covering = [reference for reference in references if reference.start_line <= anchor <= reference.end_line]
         note_ids = [
             note_id
-            for ref in covering
+            for reference in covering
             if line.new_line is not None
-            for note_id in ref.note_ids_by_line.get(line.new_line, ())
+            for note_id in reference.note_ids_by_line.get(line.new_line, ())
         ]
-        step_numbers = dict.fromkeys(ref.step_number for ref in covering)
+        step_numbers = dict.fromkeys(reference.step_number for reference in covering)
         annotated.append(
             AnnotatedLine(
                 line=line,
@@ -645,7 +677,7 @@ def count_unexplained_additions(walkthrough: Mapping[str, Any], snapshot: RangeS
     return sum(
         1
         for path, lines in snapshot.lines_by_path.items()
-        for entry in annotate_lines(lines, [ref for ref in references if ref.path == path])
+        for entry in annotate_lines(lines, [reference for reference in references if reference.path == path])
         if entry.line.kind == "add" and not entry.step_numbers
     )
 
@@ -702,7 +734,7 @@ def build_file_coverages(walkthrough: Mapping[str, Any], snapshot: RangeSnapshot
     reason_by_path = {entry["path"]: entry["reason"] for entry in walkthrough.get("skipped", [])}
     return [
         build_file_coverage(
-            change, [ref for ref in references if ref.path == change.path], snapshot,
+            change, [reference for reference in references if reference.path == change.path], snapshot,
             reason_by_path.get(change.path),
         )
         for change in sorted(snapshot.changes, key=lambda change: change.path)
@@ -743,7 +775,7 @@ def format_line_number(number: int | None) -> str:
     return "" if number is None else str(number)
 
 
-def render_line_attributes(entry: AnnotatedLine, context: PageContext, carries_notes: bool) -> str:
+def render_line_attributes(entry: AnnotatedLine, context: PageContext, has_notes: bool) -> str:
     """Return the attributes that identify a code line and name its steps, points and notes.
 
     The page script reads data-old and data-new to find the line, and
@@ -759,7 +791,7 @@ def render_line_attributes(entry: AnnotatedLine, context: PageContext, carries_n
     if entry.step_numbers:
         attributes += f' data-steps="{" ".join(str(number) for number in entry.step_numbers)}"'
         attributes += f' data-points="{" ".join(order_points(entry.point_ids, context))}"'
-    if entry.note_ids and carries_notes:
+    if entry.note_ids and has_notes:
         attributes += f' data-notes="{" ".join(entry.note_ids)}" tabindex="0"'
     return attributes
 
@@ -789,14 +821,14 @@ def render_split_half(entry: AnnotatedLine | None, side: str, context: PageConte
     if entry is None:
         return '<td class="half filler"></td>'
     line = entry.line
-    carries_notes = side == "new" and bool(entry.note_ids)
-    half_class = f"line half {side} {line.kind}" + (" has-note" if carries_notes else "")
+    has_notes = side == "new" and bool(entry.note_ids)
+    half_class = f"line half {side} {line.kind}" + (" has-note" if has_notes else "")
     number = line.old_line if side == "old" else line.new_line
     return (
-        f'<td class="{half_class}"{render_line_attributes(entry, context, carries_notes)}>'
+        f'<td class="{half_class}"{render_line_attributes(entry, context, has_notes)}>'
         f'<span class="tones">{render_tone_marks(order_points(entry.point_ids, context), context)}</span>'
         f'<span class="num">{format_line_number(number)}</span>'
-        f'<span class="mark">{"?" if carries_notes else ""}</span>'
+        f'<span class="mark">{"?" if has_notes else ""}</span>'
         f'<span class="sign">{SIGN_BY_LINE_KIND[line.kind]}</span>'
         f'<span class="code">{escape_html(line.text)}</span></td>'
     )
@@ -860,13 +892,13 @@ def is_one_sided(rows: Sequence[SplitRow]) -> bool:
     return all(row.left is None for row in rows) or all(row.right is None for row in rows)
 
 
-def render_both_tables(unified: str, split: str, one_sided: bool) -> str:
+def render_both_tables(unified: str, split: str, is_block_one_sided: bool) -> str:
     """Return the unified and the side-by-side table of one block of code; the page shows one.
 
     A one-sided block keeps its unified table even in split view, because
     half of the split table would stay empty.
     """
-    scroll_class = "scroll one-sided" if one_sided else "scroll"
+    scroll_class = "scroll one-sided" if is_block_one_sided else "scroll"
     return (
         f'<div class="{scroll_class}"><table class="diff unified">\n{unified}\n</table>'
         f'<table class="diff split"><colgroup><col><col></colgroup>\n{split}\n</table></div>'
@@ -1035,7 +1067,7 @@ def render_step_sections(walkthrough: Mapping[str, Any], snapshot: RangeSnapshot
     references = list_excerpt_references(walkthrough)
     return "\n".join(
         render_step_section(
-            number, step, [ref for ref in references if ref.step_number == number], snapshot, context
+            number, step, [reference for reference in references if reference.step_number == number], snapshot, context
         )
         for number, step in enumerate(walkthrough["steps"], start=1)
     )
@@ -1092,7 +1124,7 @@ def render_file_sections(
     return "\n".join(
         render_file_section(
             number, entry,
-            annotate_lines(snapshot.lines_by_path[entry.path], [ref for ref in references if ref.path == entry.path]),
+            annotate_lines(snapshot.lines_by_path[entry.path], [reference for reference in references if reference.path == entry.path]),
             is_collapsed, context,
         )
         for number, entry in enumerate(shown, start=1)
@@ -1218,11 +1250,6 @@ def render_html_page(
 def read_template(template_path: Path = TEMPLATE_PATH) -> str:
     """Return the HTML template text."""
     return template_path.read_text(encoding="utf-8")
-
-
-def find_repository_root() -> Path:
-    """Return the root of the checkout the command runs in."""
-    return Path(run_command(["git", "rev-parse", "--show-toplevel"]).strip())
 
 
 def report_problems(walkthrough_path: Path, problems: Sequence[str]) -> None:

@@ -27,6 +27,12 @@ class ValidateTopLevelTest(unittest.TestCase):
 
         validate_walkthrough(walkthrough)
 
+    def test_should_accept_approach_without_summary(self) -> None:
+        walkthrough = build_sample_walkthrough()
+        walkthrough["approach"].pop("summary", None)
+
+        validate_walkthrough(walkthrough)
+
     def test_should_reject_walkthrough_without_summary(self) -> None:
         walkthrough = build_sample_walkthrough()
         del walkthrough["summary"]
@@ -69,13 +75,6 @@ class ValidateApproachTest(unittest.TestCase):
         walkthrough["approach"] = "Raise the limit."
 
         with self.assertRaisesRegex(ValueError, "approach"):
-            validate_walkthrough(walkthrough)
-
-    def test_should_reject_blank_approach_summary(self) -> None:
-        walkthrough = build_sample_walkthrough()
-        walkthrough["approach"]["summary"] = ""
-
-        with self.assertRaisesRegex(ValueError, "summary"):
             validate_walkthrough(walkthrough)
 
     def test_should_reject_approach_without_points(self) -> None:

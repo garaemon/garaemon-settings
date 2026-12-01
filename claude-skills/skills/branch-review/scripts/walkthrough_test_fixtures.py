@@ -62,7 +62,6 @@ def build_sample_walkthrough() -> dict[str, Any]:
         "head": "bbbbbbb",
         "motivation": {"text": "The upstream API fails under load."},
         "approach": {
-            "summary": "Raise the limit and reuse it for retries.",
             "points": [
                 {"id": "raise", "title": "Raise the limit", "text": "Three tries cover the outage."},
                 {"id": "reuse", "title": "Reuse the limit", "text": "Retries read one constant."},

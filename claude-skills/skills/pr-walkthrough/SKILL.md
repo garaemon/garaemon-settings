@@ -127,7 +127,7 @@ with `uv run --project ${CLAUDE_SKILL_DIR}/../branch-review`, never with a bare
 
 | Script | Use it for |
 | --- | --- |
-| `gather_review_context.py` | Resolving the range, the response language, and printing the diff |
+| `gather_review_context.py` | Resolving the range, the review language, and printing the diff |
 | `render_walkthrough.py` | Checking `walkthrough.json` and rendering it into `WALKTHROUGH.html` |
 | `serve_walkthrough.py` | Serving the page, waiting for the reader's messages, and replying to them |
 
@@ -159,7 +159,8 @@ From the `review range` block, keep these values for Step 3:
   `to:` is `HEAD`, use `HEAD`.
 - `scope:`, `head_ref:`, and `pull_request:`.
 
-Write the page in the language that the `response language` block reports.
+Write the page in the language that the `review language` block reports. When
+the block says `(unset)`, use the language the user writes in.
 
 ### Step 2: Collect the reasons
 
@@ -196,7 +197,6 @@ repository.
     "figures": [{"path": "/abs/path/failed-upload.png", "caption": "The error users saw."}]
   },
   "approach": {
-    "summary": "Markdown. The design in 1-3 sentences.",
     "points": [
       {"id": "bound", "title": "Bound the retries", "text": "Markdown. One idea of the design."},
       {"id": "backoff", "title": "Wait longer each time", "text": "Markdown."}
@@ -297,7 +297,7 @@ and on figures before you write the text:
 - Place each node on a grid with `column` (0-4) and `row` (0-7). Read the
   flow left to right or top to bottom. Leave a cell empty rather than squeeze
   nodes together; edges run in the gaps between cells.
-- Keep labels short. A node label fits two lines of 18 characters, and an
+- Keep labels short. A node label fits two lines of 17 characters, and an
   edge label fits 24 characters; a CJK character counts as two.
 - Tie a node to a point with `point` when the node is where that idea lives.
   The node then takes the point's color and lights up with it.
@@ -346,6 +346,9 @@ you in the chat while it waits; answer them as usual.
 When the command exits, read the JSON that it printed:
 
 - `"status": "closed"`: the page is gone. Stop the loop.
+- `"status": "gone"` (exit status 2): the server died without cleaning up,
+  for example because its background task was killed. Tell the user, and
+  serve the page again if they still want it.
 - `"status": "messages"`: handle every message as described below, then run
   the `wait` command again.
 

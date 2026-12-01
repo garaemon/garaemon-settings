@@ -12,7 +12,9 @@ comments on lines. The pr-walkthrough skill runs three subcommands:
 
     serve_walkthrough.py wait DIR
         Block until the reader sends something, then print it as JSON and
-        exit. Prints {"status": "closed"} once the server is gone.
+        exit. Prints {"status": "closed"} once the server has stopped, or
+        {"status": "gone"} and exits with status 2 when the server died
+        without cleaning up.
 
     serve_walkthrough.py reply DIR --id m3 --file reply.md
         Attach a markdown reply to message m3. The page shows it within a few
@@ -27,6 +29,7 @@ the reader clicks "Finish review", then delivered together.
         {"id": "m3", "kind": "question", "text": "...", "path": "src/a.py",
          "line": 47, "step": 2, "point": "a"}]}
     {"status": "closed"}
+    {"status": "gone", "message": "..."}
 
 "path", "line", "step" and "point" say what the reader had selected, and are
 null when nothing was; "point" is the id of an approach point. A comment on
@@ -44,13 +47,15 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import sys
+import threading
 import time
 import webbrowser
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -80,6 +85,11 @@ MAX_REQUEST_BYTES = 64 * 1024
 DEFAULT_IDLE_TIMEOUT_SECONDS = 30 * 60
 SERVE_TICK_SECONDS = 1.0
 WAIT_POLL_SECONDS = 0.5
+# Chrome opens speculative connections that may never send a request; a read
+# timeout ends each of them instead of leaving a thread waiting forever.
+REQUEST_READ_TIMEOUT_SECONDS = 5
+# `wait` exits with this status when server.json names a process that is gone.
+SERVER_GONE_EXIT_STATUS = 2
 
 
 @dataclass(frozen=True)
@@ -109,11 +119,11 @@ class Deliverable:
     """What `wait` should hand to Claude now.
 
     consumed_ids also names the finish markers behind the batch, which are
-    delivered through review_finished and not as messages.
+    delivered through is_review_finished and not as messages.
     """
 
     messages: tuple[Message, ...]
-    review_finished: bool
+    is_review_finished: bool
     consumed_ids: tuple[str, ...]
 
 
@@ -138,8 +148,9 @@ def append_message(
 ) -> Message:
     """Store a message and return it with the id it was given.
 
-    Only the serving process may call this: ids come from the message count,
-    which two writers would both read as the same number.
+    Only the serving process may call this, and only while it holds the
+    server's state_lock: ids come from the message count, which two writers
+    would both read as the same number.
     """
     message = Message(
         id=f"m{len(read_messages(directory)) + 1}",
@@ -202,7 +213,7 @@ def select_deliverable(directory: Path) -> Deliverable:
     )
     return Deliverable(
         messages=ready,
-        review_finished=bool(new_finish_ids),
+        is_review_finished=bool(new_finish_ids),
         consumed_ids=(*(message.id for message in ready), *new_finish_ids),
     )
 
@@ -262,8 +273,8 @@ def build_thread(directory: Path) -> dict[str, Any]:
             if reply_path.exists()
             else None
         )
-        pending = message.kind == COMMENT_KIND and message.id not in finished_ids
-        entries.append({**asdict(message), "reply_html": reply_html, "pending": pending})
+        is_pending = message.kind == COMMENT_KIND and message.id not in finished_ids
+        entries.append({**asdict(message), "reply_html": reply_html, "pending": is_pending})
     page_path = directory / HTML_REPORT_NAME
     page_version = str(page_path.stat().st_mtime_ns) if page_path.exists() else ""
     return {"messages": entries, "page_version": page_version}
@@ -301,6 +312,7 @@ class WalkthroughRequestHandler(BaseHTTPRequestHandler):
     """Serve the page and its message endpoints for one walkthrough directory."""
 
     directory: Path
+    timeout = REQUEST_READ_TIMEOUT_SECONDS
 
     def log_message(self, format: str, *args: Any) -> None:
         """Stay silent: the page polls every few seconds."""
@@ -344,7 +356,9 @@ class WalkthroughRequestHandler(BaseHTTPRequestHandler):
             # The page declares an empty inline icon; this answers browsers that ask anyway.
             self.send_body(HTTPStatus.NO_CONTENT, b"", "image/x-icon")
         elif self.read_route() == "/thread":
-            self.send_json(HTTPStatus.OK, build_thread(self.directory))
+            with self.server.state_lock:  # type: ignore[attr-defined]
+                thread = build_thread(self.directory)
+            self.send_json(HTTPStatus.OK, thread)
         else:
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
@@ -368,30 +382,44 @@ class WalkthroughRequestHandler(BaseHTTPRequestHandler):
         if self.headers.get_content_type() != "application/json":
             self.send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "send application/json"})
             return
+        if self.read_route() not in ("/messages", "/finish", "/retract"):
+            self.send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+            return
         try:
             payload = self.read_json_body()
-            if self.read_route() == "/messages":
-                message = append_message(self.directory, **parse_posted_message(payload))
-            elif self.read_route() == "/finish":
-                message = append_message(self.directory, kind=FINISH_KIND, text="")
-            elif self.read_route() == "/retract":
-                target = payload.get("id") if isinstance(payload, dict) else None
-                if not isinstance(target, str):
-                    raise ValueError('"id" must name a comment')
-                message = retract_comment(self.directory, target)
-            else:
-                self.send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
-                return
+            # Message ids come from the message count, so one writer at a time.
+            with self.server.state_lock:  # type: ignore[attr-defined]
+                message = self.store_posted(payload)
         except ValueError as error:
             self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
             return
         self.send_json(HTTPStatus.OK, {"id": message.id})
 
+    def store_posted(self, payload: Any) -> Message:
+        """Store what a POST to a known route carries; raise ValueError when it is malformed."""
+        if self.read_route() == "/messages":
+            return append_message(self.directory, **parse_posted_message(payload))
+        if self.read_route() == "/finish":
+            return append_message(self.directory, kind=FINISH_KIND, text="")
+        target = payload.get("id") if isinstance(payload, dict) else None
+        if not isinstance(target, str):
+            raise ValueError('"id" must name a comment')
+        return retract_comment(self.directory, target)
 
-class WalkthroughServer(HTTPServer):
-    """An HTTP server that remembers when the page last called."""
 
+class WalkthroughServer(ThreadingHTTPServer):
+    """An HTTP server that remembers when the page last called.
+
+    Each connection gets its own daemon thread; state_lock serializes every
+    read and write of the message files.
+    """
+
+    daemon_threads = True
     last_request_time: float = 0.0
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.state_lock = threading.Lock()
 
     def note_request(self) -> None:
         self.last_request_time = time.monotonic()
@@ -409,7 +437,12 @@ def create_server(directory: Path, port: int) -> WalkthroughServer:
     return server
 
 
-def serve(directory: Path, port: int, idle_timeout: float, open_browser: bool) -> int:
+def stop_on_signal(signal_number: int, frame: Any) -> None:
+    """Turn a termination signal into KeyboardInterrupt."""
+    raise KeyboardInterrupt
+
+
+def serve(directory: Path, port: int, idle_timeout: float, should_open_browser: bool) -> int:
     """Serve the page until it has been closed for idle_timeout seconds."""
     if not (directory / HTML_REPORT_NAME).is_file():
         raise ValueError(f"{directory / HTML_REPORT_NAME} does not exist; render it first")
@@ -418,9 +451,12 @@ def serve(directory: Path, port: int, idle_timeout: float, open_browser: bool) -
     info_path = directory / SERVER_INFO_NAME
     info_path.write_text(json.dumps({"url": url, "pid": os.getpid()}), encoding="utf-8")
     print(f"serving {url}", flush=True)
-    if open_browser and not webbrowser.open(url):
+    if should_open_browser and not webbrowser.open(url):
         print(f"NOTE: no browser could be started; open {url} by hand", flush=True)
     server.timeout = SERVE_TICK_SECONDS
+    # SIGTERM takes the same exit as Ctrl+C, so the finally block below
+    # removes server.json and `wait` does not wait for a dead server.
+    signal.signal(signal.SIGTERM, stop_on_signal)
     try:
         while time.monotonic() - server.last_request_time < idle_timeout:
             server.handle_request()
@@ -433,6 +469,17 @@ def serve(directory: Path, port: int, idle_timeout: float, open_browser: bool) -
     return 0
 
 
+def is_server_running(directory: Path) -> bool:
+    """Return whether the serve process that wrote server.json is still alive."""
+    try:
+        process_id = json.loads((directory / SERVER_INFO_NAME).read_text(encoding="utf-8"))["pid"]
+        # Signal 0 delivers nothing; the call only checks that the process exists.
+        os.kill(process_id, 0)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return True
+
+
 def wait_for_messages(
     directory: Path, sleep: Callable[[float], None] = time.sleep
 ) -> dict[str, Any]:
@@ -443,11 +490,16 @@ def wait_for_messages(
             mark_delivered(directory, deliverable)
             return {
                 "status": "messages",
-                "review_finished": deliverable.review_finished,
+                "review_finished": deliverable.is_review_finished,
                 "messages": [asdict(message) for message in deliverable.messages],
             }
         if not (directory / SERVER_INFO_NAME).exists():
             return {"status": "closed"}
+        if not is_server_running(directory):
+            return {
+                "status": "gone",
+                "message": f"the server that wrote {SERVER_INFO_NAME} is no longer running; serve the page again",
+            }
         sleep(WAIT_POLL_SECONDS)
 
 
@@ -481,8 +533,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "serve":
             return serve(directory, args.port, args.idle_timeout, args.open)
         if args.command == "wait":
-            print(json.dumps(wait_for_messages(directory), ensure_ascii=False, indent=2))
-            return 0
+            result = wait_for_messages(directory)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return SERVER_GONE_EXIT_STATUS if result["status"] == "gone" else 0
         write_reply(directory, args.id, Path(args.file).read_text(encoding="utf-8"))
         print(f"replied to {args.id}")
     except (ValueError, OSError) as error:

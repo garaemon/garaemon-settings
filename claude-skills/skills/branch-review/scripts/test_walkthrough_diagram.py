@@ -41,13 +41,13 @@ def build_grid_diagram(cells: dict[str, tuple[int, int]], edges: list[tuple[str,
     }
 
 
-def plan_kind(cells: dict[str, tuple[int, int]], source: str, target: str) -> str:
+def find_plan_kind(cells: dict[str, tuple[int, int]], source: str, target: str) -> str:
     diagram = build_grid_diagram(cells, [(source, target)])
     nodes = {node["id"]: node for node in diagram["nodes"]}
     return plan_edge_route(nodes[source], nodes[target], nodes.values()).kind
 
 
-def intersects(first: Box, second: Box) -> bool:
+def is_intersecting(first: Box, second: Box) -> bool:
     return (
         first.left < second.right
         and second.left < first.right
@@ -56,7 +56,7 @@ def intersects(first: Box, second: Box) -> bool:
     )
 
 
-def segment_box(start: Point, end: Point) -> Box:
+def build_segment_box(start: Point, end: Point) -> Box:
     left, right = sorted((start.x, end.x))
     top, bottom = sorted((start.y, end.y))
     return Box(left=left - 0.5, top=top - 0.5, right=right + 0.5, bottom=bottom + 0.5)
@@ -195,33 +195,33 @@ class MeasureTextTest(unittest.TestCase):
 
 class PlanEdgeRouteTest(unittest.TestCase):
     def test_should_draw_adjacent_cells_in_a_row_straight(self) -> None:
-        self.assertEqual(plan_kind({"a": (0, 0), "b": (1, 0)}, "a", "b"), "straight")
+        self.assertEqual(find_plan_kind({"a": (0, 0), "b": (1, 0)}, "a", "b"), "straight")
 
     def test_should_draw_free_column_straight(self) -> None:
-        self.assertEqual(plan_kind({"a": (0, 0), "b": (0, 2)}, "a", "b"), "straight")
+        self.assertEqual(find_plan_kind({"a": (0, 0), "b": (0, 2)}, "a", "b"), "straight")
 
     def test_should_detour_above_row_when_a_node_blocks_it(self) -> None:
         cells = {"a": (0, 0), "b": (1, 0), "c": (2, 0)}
 
-        self.assertEqual(plan_kind(cells, "a", "c"), "detour-row")
+        self.assertEqual(find_plan_kind(cells, "a", "c"), "detour-row")
 
     def test_should_detour_beside_column_when_a_node_blocks_it(self) -> None:
         cells = {"a": (0, 0), "b": (0, 1), "c": (0, 2)}
 
-        self.assertEqual(plan_kind(cells, "a", "c"), "detour-column")
+        self.assertEqual(find_plan_kind(cells, "a", "c"), "detour-column")
 
     def test_should_bend_once_for_diagonal_neighbor(self) -> None:
-        self.assertEqual(plan_kind({"a": (0, 0), "b": (1, 1)}, "a", "b"), "elbow-horizontal")
+        self.assertEqual(find_plan_kind({"a": (0, 0), "b": (1, 1)}, "a", "b"), "elbow-horizontal")
 
     def test_should_leave_vertically_when_row_is_blocked(self) -> None:
         cells = {"a": (0, 0), "b": (1, 0), "c": (2, 2)}
 
-        self.assertEqual(plan_kind(cells, "a", "c"), "elbow-vertical")
+        self.assertEqual(find_plan_kind(cells, "a", "c"), "elbow-vertical")
 
     def test_should_use_channels_when_row_and_column_are_blocked(self) -> None:
         cells = {"a": (0, 0), "b": (1, 0), "c": (0, 1), "d": (2, 2)}
 
-        self.assertEqual(plan_kind(cells, "a", "d"), "channel")
+        self.assertEqual(find_plan_kind(cells, "a", "d"), "channel")
 
 
 class LayoutDiagramTest(unittest.TestCase):
@@ -248,7 +248,7 @@ class LayoutDiagramTest(unittest.TestCase):
             (edge.source_id, edge.target_id, node.node_id)
             for edge in layout.edges
             for node in layout.nodes
-            if edge.label_box is not None and intersects(edge.label_box, node.box)
+            if edge.label_box is not None and is_intersecting(edge.label_box, node.box)
         ]
 
         self.assertEqual(overlaps, [])
@@ -262,7 +262,7 @@ class LayoutDiagramTest(unittest.TestCase):
             for node in layout.nodes
             if node.node_id not in (edge.source_id, edge.target_id)
             for start, end in zip(edge.points, edge.points[1:])
-            if intersects(segment_box(start, end), node.box)
+            if is_intersecting(build_segment_box(start, end), node.box)
         ]
 
         self.assertEqual(crossings, [])
