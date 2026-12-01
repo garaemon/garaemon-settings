@@ -1,6 +1,7 @@
+inserted header
 fixture line 1
 fixture line 2
-fixture line 3
+rewritten line 3
 fixture line 4
 fixture line 5
 fixture line 6
