@@ -207,19 +207,19 @@
          (python-shell-buffer-substring beg end))
         )))
   :bind (:map python-mode-map
-              ("\C-x\C-E" . 'python-shell-send-region-or-statement)
-              ("\C-cE" . 'run-python-and-switch-to-shell)
-              ("\C-ce" . 'run-python-and-switch-to-shell)
-              ("\C-c <right>" . 'python-indent-shift-right)
-              ("\C-c <left>" . 'python-indent-shift-left)
-              ("\C-c\C-r" . 'projectile-run-task)
+              ("\C-x\C-E" . python-shell-send-region-or-statement)
+              ("\C-cE" . run-python-and-switch-to-shell)
+              ("\C-ce" . run-python-and-switch-to-shell)
+              ("\C-c <right>" . python-indent-shift-right)
+              ("\C-c <left>" . python-indent-shift-left)
+              ("\C-c\C-r" . projectile-run-task)
               :map python-ts-mode-map
-              ("\C-x\C-E" . 'python-shell-send-region-or-statement)
-              ("\C-cE" . 'run-python-and-switch-to-shell)
-              ("\C-ce" . 'run-python-and-switch-to-shell)
-              ("\C-c <right>" . 'python-indent-shift-right)
-              ("\C-c <left>" . 'python-indent-shift-left)
-              ("\C-c\C-r" . 'projectile-run-task)
+              ("\C-x\C-E" . python-shell-send-region-or-statement)
+              ("\C-cE" . run-python-and-switch-to-shell)
+              ("\C-ce" . run-python-and-switch-to-shell)
+              ("\C-c <right>" . python-indent-shift-right)
+              ("\C-c <left>" . python-indent-shift-left)
+              ("\C-c\C-r" . projectile-run-task)
               )
   :hook ((python-mode . (lambda () (setq-local comment-inline-offset 2))))
   )
@@ -268,7 +268,7 @@
 (use-package jinja2-mode :ensure t
   :bind (:map jinja2-mode-map
               ;; Do not allow jinja2-mode to take over M-o.
-              ("M-o" . 'switch-window-or-split))
+              ("M-o" . switch-window-or-split))
   )
 
 (use-package json-mode :ensure t :defer t)
@@ -278,12 +278,19 @@
 (use-package lua-mode :ensure t :defer t)
 
 (use-package markdown-mode :ensure t
+  :custom
+  ;; Copy a dropped file next to the buffer and insert its image tag. The
+  ;; default `file-link' matches none of the branches in
+  ;; `markdown--dnd-local-file-handler', so a drop does nothing without an
+  ;; explicit value.
+  (markdown-yank-dnd-method 'copy-and-insert)
   :config
   (setq auto-mode-alist (cons '("\\.md" . markdown-mode) auto-mode-alist))
   (defvar markdown-mode-map)
   (define-key markdown-mode-map (kbd "M-p") nil)
   (define-key markdown-mode-map (kbd "M-n") nil)
   (define-key markdown-mode-map (kbd "C-c m") 'newline)
+  (define-key markdown-mode-map (kbd "C-c C-c g") 'grip-mode)
   ;; do not work?
   (setq markdown-display-remote-images t)
   (setq markdown-max-image-size '(600 . 600))
@@ -295,21 +302,29 @@
                       :inherit 'default)
   (set-face-attribute 'markdown-inline-code-face nil
                       :inherit 'default
-                      :foreground (face-attribute font-lock-type-face :foreground))
+                      :foreground (face-attribute 'font-lock-type-face :foreground))
   ;; For emacs 24
   (add-hook 'markdown-mode-hook '(lambda ()
                                    (electric-indent-local-mode -1)))
   )
 
-(add-to-list 'load-path "~/.emacs.d/markdown-dnd-images")
-(use-package markdown-dnd-images
-  :ensure nil
+;; Live preview in GitHub's Markdown style.  `C-c C-c g' toggles it.  The
+;; `go-grip' command comes from dotfiles/dot_config/mise/config.toml.
+(use-package grip-mode :ensure t
+  :commands grip-mode
   :custom
-  (dnd-save-directory "images")
-  (dnd-view-inline t)
-  (dnd-save-buffer-name nil)
-  (dnd-capture-source t)
-  )
+  ;; go-grip renders locally with GitHub's stylesheet.  The original grip
+  ;; scrapes github.com for CSS that no longer matches its own markup, so
+  ;; the page drifts from GitHub's look and needs an API token besides.
+  (grip-command 'go-grip)
+  ;; Refresh on every edit instead of on save, as VS Code does.
+  (grip-real-time-refresh t)
+  :config
+  ;; Batch the per-keystroke preview writes.  go-grip drops a reload that
+  ;; arrives while the page is still reloading, which leaves the preview one
+  ;; edit behind.  See lisp/my-grip-refresh.el.
+  (require 'my-grip-refresh)
+  (advice-add 'grip--refresh :around #'my-grip-refresh-defer))
 
 (use-package modern-cpp-font-lock :ensure t
   :hook (c++-mode . modern-c++-font-lock-mode))
@@ -410,6 +425,11 @@
   )
 
 
+;; `package-vc-install' does not install dependencies, so declare the ones
+;; tsx-mode requires (see its Package-Requires).
+(use-package treesit-fold)
+(use-package flymake-eslint)
+
 ;; Install tsx-mode from custom repository
 ;; The latest emacs30 branch depends on flymaks-jsts.
 ;; `(use-package flymake-jsts)' does not work well.
@@ -447,9 +467,12 @@
   ("\\.test$" . xml-mode)
   )
 
+;; Load on demand. `:after treesit-auto' evaluated this package inside
+;; `(require 'treesit-auto)', so any error it signalled landed in use-package's
+;; treesit-auto `:catch' and skipped `global-treesit-auto-mode' below.
 (use-package astro-ts-mode
-  :after treesit-auto
   :ensure nil
+  :mode "\\.astro\\'"
   :vc (:url "https://git.isincredibly.gay/srxl/astro-ts-mode.git" :rev :newest))
 
 (use-package treesit
@@ -458,30 +481,14 @@
   (treesit-font-lock-level 4)
   )
 
-;; Install tree-sitter grammars BEFORE `use-package treesit-auto' is processed.
+;; Install the tree-sitter grammars before `treesit-auto' loads.
+;; `treesit-auto-install' is `prompt', so a grammar that is still missing when
+;; treesit-auto takes over turns the first visit to a matching file into a
+;; question.
 ;;
-;; This must happen up here, not inside `:config' of treesit-auto, because of
-;; the following chain that fires when treesit-auto is loaded:
-;;
-;;   (require 'treesit-auto)
-;;     -> (provide 'treesit-auto) at end of file
-;;        -> `eval-after-load' triggers for `:after treesit-auto' packages
-;;           -> `astro-ts-mode' loads
-;;              -> top-level defvar `astro-ts-mode--font-lock-settings'
-;;                 evaluates `(typescript-ts-mode--font-lock-settings 'tsx)'
-;;                 which compiles tree-sitter queries against the tsx grammar
-;;                 -> `treesit-load-language-error' if tsx grammar is missing
-;;
-;; That error propagates up through use-package's `:catch' handler, which
-;; swallows it silently and skips the rest of `:config' -- meaning any
-;; grammar-installation loop placed inside `:config' never gets a chance to
-;; run. By installing the grammars up here (before treesit-auto is required),
-;; astro-ts-mode's top-level forms succeed and the rest of treesit-auto's
-;; setup runs normally.
-;;
-;; The recipe URLs/revisions duplicate the ones used inside `treesit-auto'
-;; below because we cannot reach `treesit-auto--build-treesit-source-alist'
-;; without loading treesit-auto, which is exactly what we are trying to avoid.
+;; The URLs and revisions below repeat the ones in the `treesit-auto' recipes
+;; because `treesit-auto--build-treesit-source-alist' is reachable only after
+;; treesit-auto loads.
 (require 'treesit)
 ;; `warning-suppress-log-types' silences any residual `treesit' warnings
 ;; emitted during this install loop. The `(treesit-ready-p lang t)' calls
@@ -498,6 +505,7 @@
          (cpp        "https://github.com/tree-sitter/tree-sitter-cpp" "v0.22.0")
          (css        "https://github.com/tree-sitter/tree-sitter-css" "v0.23.2")
          (go         "https://github.com/tree-sitter/tree-sitter-go" "v0.23.4")
+         (html       "https://github.com/tree-sitter/tree-sitter-html" "v0.23.2")
          (python     "https://github.com/tree-sitter/tree-sitter-python" "v0.23.6")
          (typescript "https://github.com/tree-sitter/tree-sitter-typescript" "master" "typescript/src")
          (tsx        "https://github.com/tree-sitter/tree-sitter-typescript" "master" "tsx/src")
@@ -506,7 +514,7 @@
          (json       "https://github.com/tree-sitter/tree-sitter-json" "master")
          (astro      "https://github.com/virchau13/tree-sitter-astro" "master" "src")))
       (warning-suppress-log-types '((treesit))))
-  (dolist (lang '(typescript tsx c cpp python yaml go css bash make json astro))
+  (dolist (lang '(typescript tsx c cpp python yaml go css html bash make json astro))
     ;; The second arg `t' (QUIET) is critical: `treesit-ready-p' with the
     ;; default nil emits a `display-warning' call for every unavailable
     ;; grammar, which is exactly what we are trying to avoid on a fresh
@@ -610,7 +618,13 @@
         (add-to-list 'treesit-auto-langs lang)))
     )
 
-  (global-treesit-auto-mode))
+  (global-treesit-auto-mode)
+
+  ;; `global-treesit-auto-mode' rebuilds `major-mode-remap-alist' on every
+  ;; `set-auto-mode-0', which probes each entry of `treesit-auto-langs' and
+  ;; costs about 840 ms per file open here. Serve that answer from a cache.
+  (require 'my-treesit-auto-cache)
+  (my-treesit-auto-enable-remap-cache))
 
 (use-package nix-mode
   :ensure t
