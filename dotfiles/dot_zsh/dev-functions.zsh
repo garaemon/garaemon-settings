@@ -55,9 +55,13 @@ compctl -K "_roscomplete" "roscode"
 
 # PDF translation utilities using pdf2zh
 # pdf2zh is a command to translate a pdf into another language.
+# Runs the pdf2zh Claude skill's Docker wrapper, so a manual translation gets
+# the same container isolation and Gemini-only egress as the skill. The key
+# comes from 1Password and lives in a mode-600 temp file only for the run.
 pdf2ja-gemini(){
-  if ! command -v pdf2zh &> /dev/null; then
-    echo "Error: pdf2zh is not installed. Please install pdf2zh using: uv tool install pdf2zh --python 3.12"
+  local run_script="${HOME}/.claude/skills/pdf2zh/run.sh"
+  if [[ ! -x "${run_script}" ]]; then
+    echo "Error: ${run_script} not found. Install the claude-skills symlink first."
     return 1
   fi
 
@@ -66,38 +70,28 @@ pdf2ja-gemini(){
     vault="Employee"
   fi
 
-  GEMINI_API_KEY="$(op read "op://${vault}/generativelanguage.googleapis.com/apikey")" \
-                pdf2zh -lo ja -li en -s gemini:gemini-3-flash-preview "$1"
+  local key_file
+  key_file="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/pdf2zh-gemini.XXXXXX")" || return 1
+  local exit_status=0
+  op read "op://${vault}/generativelanguage.googleapis.com/apikey" > "${key_file}" \
+    && GEMINI_KEY_FILE="${key_file}" "${run_script}" "$1" \
+         --output "${PWD}" --model gemini-3-flash-preview \
+    || exit_status=$?
+  rm -f "${key_file}"
+  return "${exit_status}"
 }
 
+# Translates with the host's Ollama through the same skill wrapper. On Linux,
+# Ollama must listen on the docker0 address (OLLAMA_HOST=172.17.0.1:11434) so
+# the container can reach it; run.sh reports when it cannot.
 pdf2ja-gemma3(){
-  local OLLAMA_MODEL="gemma3:4b"
-
-  if ! command -v pdf2zh &> /dev/null; then
-    echo "Error: pdf2zh is not installed. Please install pdf2zh using: uv tool install pdf2zh --python 3.12"
+  local run_script="${HOME}/.claude/skills/pdf2zh/run.sh"
+  if [[ ! -x "${run_script}" ]]; then
+    echo "Error: ${run_script} not found. Install the claude-skills symlink first."
     return 1
   fi
 
-  if ! command -v ollama &> /dev/null; then
-    echo "Error: ollama is not installed. Please install ollama from ollama.com"
-    return 1
-  fi
-
-  # Check if ollama is running
-  if ! ollama ps &> /dev/null; then
-    echo "Error: ollama server is not running. Please start ollama."
-    echo "You can typically start it by running 'ollama serve' in a separate terminal or ensuring the desktop app is running."
-    return 1
-  fi
-
-  # Check if $OLLAMA_MODEL is available in ollama
-  if ! ollama list | grep -q "$OLLAMA_MODEL"; then
-    echo "Error: Model '$OLLAMA_MODEL' is not available in ollama."
-    echo "Please download it using: ollama pull $OLLAMA_MODEL"
-    return 1
-  fi
-
-  pdf2zh -lo ja -li en -s ollama:"$OLLAMA_MODEL" "$1"
+  "${run_script}" "$1" --engine ollama --model "gemma3:4b" --output "${PWD}"
 }
 
 function llm-gemini() {
