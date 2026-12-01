@@ -31,6 +31,9 @@
   ;; Do not enable it for org-mode since it has special expansion keybinds for "<" like "<s[TAB]".
   (add-hook 'org-mode-hook (lambda () (electric-pair-local-mode -1))))
 
+(use-package rainbow-delimiters :ensure t
+  :hook (prog-mode . rainbow-delimiters-mode))
+
 ;;; Completion frameworks
 
 (use-package vertico
@@ -43,8 +46,8 @@
   :init
   (vertico-mode)
   :bind (:map vertico-map
-              ("C-s" . 'vertico-next)
-              ("C-r" . 'vertico-previous)
+              ("C-s" . vertico-next)
+              ("C-r" . vertico-previous)
               )
   )
 
@@ -135,43 +138,35 @@
   :bind
   ("C-x b" . consult-buffer)
   ("M-s" . consult-ripgrep)
+  :custom
+  ;; `consult-line' and `consult-ripgrep' still preview on every candidate
+  ;; move. Debouncing keeps a fast scroll through their matches from opening
+  ;; a file per step. `consult-buffer' overrides this per source below.
+  (consult-preview-key '(:debounce 0.3 any))
   :config
-  (defun my-get-git-files ()
-    (let ((root-dir (magit-toplevel "")))
-      (when root-dir
-        (with-temp-buffer
-          (let ((default-directory root-dir))
-            ;; Change default-directory to the root directory of the git project. This is because
-            ;; git ls-files returns the paths relative from the current working directory.
-            (vc-git-command (current-buffer) t nil "ls-files"))
-          (let ((local-file-names (split-string (buffer-string) "\n" t)))
-            ;; local-file-names is a relative path from root-dir.
-            (mapcar #'(lambda (local-file)
-                        (file-name-concat root-dir local-file))
-                    local-file-names))))))
-
-  (setq my-git-files-source
-        `( :name "Git Files"
-           :narrow ?g
-           :category 'file
-           :items ,#'my-get-git-files
-           :state ,#'consult--file-state))
-
-  (defun my-get-ghq-repositories ()
-    "Get list of ghq repositories."
-    (when (executable-find "ghq")
-      (with-temp-buffer
-        (call-process "ghq" nil (current-buffer) nil "list" "-p")
-        (split-string (buffer-string) "\n" t))))
-
-  (setq my-ghq-repositories-source
-        `( :name "Ghq Repositories"
-           :narrow ?q
-           :category 'file
-           :items ,#'my-get-ghq-repositories
-           :state ,#'consult--file-state))
+  (require 'my-consult-sources)
 
   (setq consult-buffer-sources (append consult-buffer-sources '(my-git-files-source my-ghq-repositories-source)))
+
+  ;; Every source below previews by opening a file, which costs about 840 ms
+  ;; per candidate here. Wait for a key press instead of a pause.
+  (consult-customize
+   consult-source-recent-file consult-source-project-recent-file-hidden
+   consult-source-bookmark consult-source-file-register
+   :preview-key my-consult-file-preview-key)
+
+  ;; TAB lists the Embark actions for the selected candidate, the way
+  ;; anything.el did. `C-.' does the same, but no terminal can send it.
+  (defvar-keymap my-consult-buffer-map
+    :doc "Keymap that `consult-buffer' composes over the minibuffer map."
+    "TAB" #'embark-act)
+  (consult-customize consult-buffer :keymap my-consult-buffer-map)
+  ;; `embark-consult' loads consult during init, before init-prog.el
+  ;; autoloads `my-vterm-switch-to-buffer', so customizing that command
+  ;; here would warn. Wait for its file instead.
+  (with-eval-after-load 'my-vterm-buffer
+    (consult-customize my-vterm-switch-to-buffer
+                       :keymap my-consult-buffer-map))
 
   (defun my-consult-async-process (program process-function &rest program-args)
     "Create a consult dynamic collection by running PROGRAM asynchronously.
@@ -246,7 +241,7 @@ if ENV-SH indicates a remote path. Relies on the helper function
 
 (use-package swiper :ensure t
   :bind
-  ("C-s" . 'swiper-isearch)
+  ("C-s" . swiper-isearch)
   :config
   (setopt ivy-use-virtual-buffers t)
   (setopt enable-recursive-minibuffers t)
@@ -255,7 +250,8 @@ if ENV-SH indicates a remote path. Relies on the helper function
 ;;; Query-replace enhancements
 
 (use-package anzu :ensure t
-  :defer t
+  ;; Nothing else loads anzu, so a deferred block never reaches the
+  ;; `global-anzu-mode' call below. Load it at startup instead.
   :config
   (global-anzu-mode +1)
   (setq anzu-search-threshold 1000))
@@ -264,10 +260,10 @@ if ENV-SH indicates a remote path. Relies on the helper function
 
 (use-package multiple-cursors :ensure t
   :bind
-  (("<C-M-return>" . 'mc/edit-lines)
-   ("C-M-j" . 'mc/edit-lines)
-   ("<C-M-down>" . 'mc/mark-next-like-this)
-   ("<C-M-up>" . 'mc/mark-previous-like-this)
+  (("<C-M-return>" . mc/edit-lines)
+   ("C-M-j" . mc/edit-lines)
+   ("<C-M-down>" . mc/mark-next-like-this)
+   ("<C-M-up>" . mc/mark-previous-like-this)
    )
   )
 
@@ -275,8 +271,8 @@ if ENV-SH indicates a remote path. Relies on the helper function
 
 (use-package avy
   :ensure t
-  :bind (("C-c j" . 'avy-goto-char-timer)
-         ("C-c J" . 'avy-goto-line))
+  :bind (("C-c j" . avy-goto-char-timer)
+         ("C-c J" . avy-goto-line))
   :custom
   ;; Shorter than the 0.5s default so candidates appear while still typing.
   (avy-timeout-seconds 0.3))
@@ -285,7 +281,7 @@ if ENV-SH indicates a remote path. Relies on the helper function
 
 (use-package expreg
   :ensure t
-  :bind (("\C-^" . 'expreg-expand))
+  :bind (("\C-^" . expreg-expand))
   )
 
 ;;; Spell checking
@@ -323,7 +319,7 @@ if ENV-SH indicates a remote path. Relies on the helper function
   ("C-c d" . jinx-correct)
   ;; just executing (global-jinx-mode) does not turn on jinx.
   ;; We have to add a hook to emacs-start-hook
-  :hook ('emacs-startup-hook . 'global-jinx-mode)
+  :hook (emacs-startup . global-jinx-mode)
   )
 
 ;;; Dictionary
@@ -359,22 +355,32 @@ if ENV-SH indicates a remote path. Relies on the helper function
 ;;; Buffer management
 
 (use-package bm :ensure t
-  :bind ((("M-^" . 'bm-toggle)
-          ("C-M-n" . 'bm-next)
-          ("C-M-p" . 'bm-previous)))
+  :bind ((("M-^" . bm-toggle)
+          ("C-M-n" . bm-next)
+          ("C-M-p" . bm-previous)))
   :config
   (global-set-key [?\C-\M-\ ] 'bm-toggle) ;not work
   (set-face-background bm-face "orange")
   (set-face-foreground bm-face "black")
   )
 
+;; The keys live under C-c w because winner-mode owns C-c <left> and
+;; C-c <right>.  After the first swap, repeat-mode keeps swapping on bare
+;; arrows or b/f/p/n.
 (use-package buffer-move :ensure t
-  :bind
-  ("\C-c <down>" . buf-move-down)
-  ("\C-c <up>" . buf-move-up)
-  ("\C-c <right>" . buf-move-right)
-  ("\C-c <left>" . buf-move-left)
-  )
+  :bind (("C-c w <left>" . buf-move-left)
+         ("C-c w <right>" . buf-move-right)
+         ("C-c w <up>" . buf-move-up)
+         ("C-c w <down>" . buf-move-down)
+         :repeat-map my-buf-move-repeat-map
+         ("<left>" . buf-move-left)
+         ("<right>" . buf-move-right)
+         ("<up>" . buf-move-up)
+         ("<down>" . buf-move-down)
+         ("b" . buf-move-left)
+         ("f" . buf-move-right)
+         ("p" . buf-move-up)
+         ("n" . buf-move-down)))
 
 (use-package recentf-ext :ensure t)
 
@@ -407,19 +413,85 @@ if ENV-SH indicates a remote path. Relies on the helper function
                 (split-window-horizontally-n split-num))
             (split-window-horizontally)))
       (switch-window)))
-  :bind ("M-o" . 'switch-window-or-split)
+  :bind ("M-o" . switch-window-or-split)
   )
+
+;;; TRAMP performance
+
+(use-package tramp
+  :ensure nil
+  :custom
+  ;; Trust cached remote file attributes until TRAMP itself flushes them.
+  ;; Dired and completion otherwise issue an ssh round trip per file.
+  ;; Changes made on the remote host by other programs can show up late.
+  (remote-file-name-inhibit-cache nil)
+  ;; Reuse one ssh connection for 10 minutes after the last use.
+  (tramp-ssh-controlmaster-options
+   (concat "-o ControlMaster=auto -o ControlPath=/tmp/tramp.%%C "
+           "-o ControlPersist=10m"))
+  (tramp-default-method "ssh")
+  (tramp-verbose 0)
+  (tramp-debug-buffer nil)
+  ;; Files above 10 KiB go through scp instead of the inline shell encoder.
+  (tramp-copy-size-limit (* 1024 10))
+  (tramp-use-scp-direct-remote-copying t)
+  (tramp-pipe-stty-settings "")
+  (remote-file-name-inhibit-locks t)
+  (remote-file-name-inhibit-auto-save-visited t)
+  ;; Keep the attribute cache across `process-file' calls, which otherwise
+  ;; flush it on the assumption that the command changed remote files.
+  (process-file-side-effects nil)
+  :config
+  ;; Run async processes over ssh directly instead of through the remote
+  ;; shell that TRAMP keeps open.
+  (connection-local-set-profile-variables
+   'remote-direct-async-process
+   '((tramp-direct-async-process . t)))
+  (connection-local-set-profiles
+   '(:application tramp :protocol "ssh")
+   'remote-direct-async-process)
+  ;; Use the PATH that the remote login shell sets, such as from ~/.zshenv.
+  (add-to-list 'tramp-remote-path 'tramp-own-remote-path)
+  (defun tramp-cleanup-all ()
+    "Close all TRAMP connections and kill the buffers visiting remote files."
+    (interactive)
+    (tramp-cleanup-all-buffers)
+    (call-interactively 'tramp-cleanup-all-connections))
+  ;; Stop `vc' from running git on remote files.  Every find-file and
+  ;; dired refresh otherwise spawns remote processes to detect the backend.
+  (setq vc-ignore-dir-regexp
+        (format "\\(%s\\)\\|\\(%s\\)" vc-ignore-dir-regexp tramp-file-name-regexp))
+  ;; Report every remote host as lacking ACL support.  On a host with ACLs,
+  ;; each save otherwise runs getfacl and then setfacl: three extra ssh round
+  ;; trips.  Saves overwrite in place (`make-backup-files' is nil), so the
+  ;; ACL survives.
+  (advice-add 'tramp-remote-acl-p :override #'ignore))
 
 ;;; Dired enhancements
 
 (use-package dired
   :ensure nil
   :bind (:map dired-mode-map
-              ("M-s" . 'consult-grep)
-              ("F" . 'magit-pull)
-              ("b" . 'magit-branch))
-  :hook ('dired-mode-hook . 'auto-revert-mode)
-  )
+              ("M-s" . consult-grep)
+              ("O" . my-dired-open-externally)
+              ("." . my-dired-actions-dispatch)
+              ("F" . magit-pull)
+              ("b" . magit-branch))
+  :hook (dired-mode . auto-revert-mode)
+  :config
+  (require 'my-dired-open)
+  (require 'my-dired-actions)
+  (my-dired-actions-add 'file "Open externally" #'my-dired-open-files)
+  (my-dired-actions-add
+   '("mp4" "mov" "mkv" "webm") "Change speed (ffmpeg)"
+   (concat "ffmpeg -nostdin -i %i -vf setpts=PTS/%{Speed:2}"
+           " -af atempo=%{Speed:2} %d/%b-%{Speed:2}x.%e"))
+  (my-dired-actions-add
+   '("mp4" "mov" "mkv" "webm") "Extract audio as m4a (ffmpeg)"
+   "ffmpeg -nostdin -i %i -vn -c:a aac %d/%b.m4a")
+  (my-dired-actions-add
+   '("mp4" "mov" "mkv" "webm") "Convert to GIF (ffmpeg)"
+   "ffmpeg -nostdin -i %i -vf fps=10,scale=640:-1 %d/%b.gif"))
 
 (use-package wdired
   :config
@@ -455,10 +527,10 @@ if ENV-SH indicates a remote path. Relies on the helper function
   :bind (
          ("C-x u" . vundo)
          (:map vundo-mode-map
-               ("C-f" . 'vundo-forward)
-               ("C-b" . 'vundo-backward)
-               ("C-p" . 'vundo-previous)
-               ("C-n" . 'vundo-next)
+               ("C-f" . vundo-forward)
+               ("C-b" . vundo-backward)
+               ("C-p" . vundo-previous)
+               ("C-n" . vundo-next)
                ))
   )
 

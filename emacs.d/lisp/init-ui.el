@@ -232,35 +232,69 @@ face height changes; `text-scale+' and friends below do that."
   ;; (load-theme 'base16-solarized-dark t)
   )
 
-(use-package solarized-theme :ensure t
+;; ef-elea-dark keeps every face above the WCAG AA contrast ratio (4.5:1),
+;; whereas solarized-dark leaves comments, line numbers and Org timestamps
+;; near 2.8:1.
+(use-package ef-themes :ensure t
   :if (display-graphic-p)
-  :custom
-  (solarized-scale-org-headlines nil)
-  (solarized-scale-outline-headlines nil)
   :config
-  (load-theme 'solarized-dark t)
-  )
+  ;; Each value is a height relative to the body text.  Bold applies to every
+  ;; level so that a heading stands out from the property drawer below it.
+  (setq ef-themes-headings
+        '((1 . (bold 1.3))
+          (2 . (bold 1.15))
+          (t . (bold))))
+  (load-theme 'ef-elea-dark t))
 
 (use-package diff-hl :ensure t
   :custom
-  (diff-hl-disable-on-remote nil)
+  (diff-hl-disable-on-remote t)
   (diff-hl-update-async t)
   :config
   (global-diff-hl-mode)
   (diff-hl-flydiff-mode)
-  ;; Use more vivid fringe colors for better visibility on solarized-dark
-  ;; foreground = fringe bar, background = fringe area behind the bar
-  (set-face-attribute 'diff-hl-change nil :foreground "#E8890C" :background "#7A4C00")
-  (set-face-attribute 'diff-hl-insert nil :foreground "#73D936" :background "#2B5000")
-  (set-face-attribute 'diff-hl-delete nil :foreground "#FF6B6B" :background "#6B1E24")
   ;; Workaround: diff-hl sometimes misses the initial update on file open
   (add-hook 'diff-hl-mode-hook
             (lambda ()
               (when diff-hl-mode
                 (run-with-idle-timer 0.3 nil #'diff-hl-update)))))
 
-(use-package dired-icon :ensure t
-  :hook (dired-mode-hook . dired-icon-mode))
+;; all-the-icons draws its glyphs from the fonts that
+;; `all-the-icons-install-fonts' installs, and a terminal frame cannot reach
+;; them, so a tty dired buffer would show tofu instead of icons.
+(use-package all-the-icons-dired :ensure t
+  :if (display-graphic-p)
+  :custom
+  ;; Keep one color per file type.  The package default repaints every icon
+  ;; in the color of the surrounding text, which erases that distinction.
+  (all-the-icons-dired-monochrome nil)
+  :hook (dired-mode . all-the-icons-dired-mode)
+  :config
+  ;; Choose icons for remote listings without any stat.  The stock code runs
+  ;; `file-directory-p', `file-symlink-p' and a submodule check per file, and
+  ;; each costs an ssh round trip.  Fontifying a remote listing took 62% of
+  ;; allocations.  The "d" in the permission column marks a directory.
+  (defun my-all-the-icons-dired-icon-without-stat (original-function file)
+    "Return the icon for FILE, skipping stat calls in remote dired buffers.
+Delegate to ORIGINAL-FUNCTION in local buffers."
+    (if (not (file-remote-p default-directory))
+        (funcall original-function file)
+      (if (eq (char-after (+ (line-beginning-position) 2)) ?d)
+          (let* ((icon (all-the-icons-match-to-alist
+                        (file-name-base (directory-file-name file))
+                        all-the-icons-dir-icon-alist))
+                 (args (append (list (cadr icon))
+                               (list :face 'all-the-icons-dired-dir-face
+                                     :v-adjust all-the-icons-dired-v-adjust)
+                               (cddr icon))))
+            (apply (car icon) args))
+        (apply 'all-the-icons-icon-for-file file
+               (append
+                `(:v-adjust ,all-the-icons-dired-v-adjust)
+                (when all-the-icons-dired-monochrome
+                  `(:face ,(face-at-point))))))))
+  (advice-add 'all-the-icons-dired--icon :around
+              #'my-all-the-icons-dired-icon-without-stat))
 
 (use-package hl-line
   ;; It is difficult to disable hl-line mode for specific modes if we use (global-hl-line-mode).
@@ -269,13 +303,18 @@ face height changes; `text-scale+' and friends below do that."
   ;; Instead, we enable hl-line-mode for all the text modes and prog modes.
   ;; https://emacsredux.com/blog/2020/11/21/disable-global-hl-line-mode-for-specific-modes/
   :hook
-  (prog-mode-hook . hl-line-mode)
-  (text-mode-hook . hl-line-mode)
+  (prog-mode . hl-line-mode)
+  (text-mode . hl-line-mode)
   )
+
+(use-package my-tty-faces
+  :ensure nil
+  :after (hl-line paren)
+  :config (my-tty-faces-apply))
 
 (use-package emoji
   :ensure nil
-  :bind (("C-:" . 'emoji-search))
+  :bind (("C-:" . emoji-search))
   )
 
 (use-package emojify :ensure t
@@ -285,10 +324,13 @@ face height changes; `text-scale+' and friends below do that."
 
 (use-package auto-highlight-symbol
   :ensure t
+  ;; `:bind' alone defers loading, and nothing else loads this package, so
+  ;; without `:demand' the global mode below never turns on.
+  :demand t
   :config (global-auto-highlight-symbol-mode t)
   :bind (:map auto-highlight-symbol-mode-map
               ;; Do not allow ahs to steal M--
-              ("M--" . 'text-scale-)))
+              ("M--" . text-scale-)))
 
 (defun my-toggle-window-persistence ()
   "Toggle persistence for the current window, preventing or allowing
@@ -356,6 +398,9 @@ it from being deleted by `delete-other-windows` (C-x 1)."
      vundo-step-forward
      ))
   :config
+  ;; Pulse tty lines in the Spacedust blue.  Pulsar paints every tty pulse in
+  ;; `pulsar-tty-color', and its default red buries the text after C-l.
+  (setq pulsar-tty-color "#0f548b")
   ;; Pulsar runs `pulsar-resolve-function-aliases' every time
   ;; `pulsar-mode' is enabled in a new buffer, and each invocation walks
   ;; the entire obarray twice via `mapatoms'. With many agenda files
