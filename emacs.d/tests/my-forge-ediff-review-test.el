@@ -543,5 +543,95 @@ The sidebar buffer is global and named, so it is killed afterwards."
   (my-forge-ediff-review-test--pressing-spc-on "b.el"
     (should (equal "b.el" (my-forge-ediff-review--sidebar-file-at-point)))))
 
+;;;; Conversation pane
+
+(defun my-forge-ediff-review-test--close-side-windows ()
+  "Delete every side window and kill the sidebar and conversation buffers."
+  (dolist (window (window-list nil 'nomini))
+    (when (window-parameter window 'window-side)
+      (delete-window window)))
+  (dolist (name (list my-forge-ediff-review--sidebar-name
+                      my-forge-ediff-review--conversation-buffer-name))
+    (when (get-buffer name)
+      (kill-buffer name))))
+
+(defmacro my-forge-ediff-review-test--with-pane (&rest body)
+  "Run BODY in a fresh review session with the network fetches stubbed.
+Side windows outlive a test, so they are torn down afterwards."
+  (declare (indent 0))
+  `(let ((my-forge-ediff-review--session
+          (list :num 42 :title "T" :body "B" :reviewed nil
+                :comments nil :memos nil :existing nil :conversation nil))
+         (my-magit-ediff--files '("a.el"))
+         (my-magit-ediff--current-index 0)
+         (my-magit-ediff-navigation-function nil))
+     (cl-letf (((symbol-function 'my-forge-ediff-review--fetch-conversation)
+                #'ignore)
+               ((symbol-function 'my-forge-ediff-review--fetch-reviews)
+                #'ignore))
+       (unwind-protect
+           (progn (delete-other-windows) ,@body)
+         (my-forge-ediff-review-test--close-side-windows)))))
+
+(defun my-forge-ediff-review-test--pane-window ()
+  "Return the window showing the conversation pane, or nil."
+  (get-buffer-window my-forge-ediff-review--conversation-buffer-name))
+
+(ert-deftest my-forge-ediff-review-pane-should-open-above-the-diff ()
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--with-pane
+    (my-forge-ediff-review--show-conversation-pane)
+    (should (eq 'top (window-parameter (my-forge-ediff-review-test--pane-window)
+                                       'window-side)))))
+
+(ert-deftest my-forge-ediff-review-pane-should-span-the-sidebar-too ()
+  "Long description lines read better at the full frame width."
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--with-pane
+    (my-forge-ediff-review--show-sidebar)
+    (my-forge-ediff-review--show-conversation-pane)
+    (should (= (frame-width)
+               (window-total-width
+                (my-forge-ediff-review-test--pane-window))))))
+
+(ert-deftest my-forge-ediff-review-toggle-should-hide-a-visible-pane ()
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--with-pane
+    (my-forge-ediff-review--show-conversation-pane)
+    (my-forge-ediff-review-toggle-conversation)
+    (should-not (my-forge-ediff-review-test--pane-window))))
+
+(ert-deftest my-forge-ediff-review-toggle-should-show-a-hidden-pane ()
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--with-pane
+    (my-forge-ediff-review-toggle-conversation)
+    (should (my-forge-ediff-review-test--pane-window))))
+
+(ert-deftest my-forge-ediff-review-start-should-show-the-pane-when-enabled ()
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--with-pane
+    (let ((my-forge-ediff-review-conversation-pane-on-start t))
+      (my-forge-ediff-review--show-conversation-on-start))
+    (should (my-forge-ediff-review-test--pane-window))))
+
+(ert-deftest my-forge-ediff-review-start-should-skip-the-pane-when-disabled ()
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--with-pane
+    (let ((my-forge-ediff-review-conversation-pane-on-start nil))
+      (my-forge-ediff-review--show-conversation-on-start))
+    (should-not (my-forge-ediff-review-test--pane-window))))
+
+(ert-deftest my-forge-ediff-review-cleanup-should-close-the-pane ()
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--with-pane
+    (my-forge-ediff-review--show-conversation-pane)
+    (my-forge-ediff-review--on-cleanup)
+    (should-not (get-buffer my-forge-ediff-review--conversation-buffer-name))))
+
+(ert-deftest my-forge-ediff-review-sidebar-d-should-toggle-the-pane ()
+  (skip-unless my-forge-ediff-review-test--available)
+  (should (eq (lookup-key my-forge-ediff-review-sidebar-mode-map (kbd "D"))
+              #'my-forge-ediff-review-toggle-conversation)))
+
 (provide 'my-forge-ediff-review-test)
 ;;; my-forge-ediff-review-test.el ends here
