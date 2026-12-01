@@ -517,6 +517,18 @@ The sidebar buffer is global and named, so it is killed afterwards."
     (should (string-match-p "a\\.el \\[1c/1m/1t\\]"
                             (my-forge-ediff-review-test--sidebar-text)))))
 
+;;;; Sidebar diff stats
+
+(ert-deftest my-forge-ediff-review-sidebar-shows-the-diffstat-of-each-file ()
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--with-sidebar
+      (list :num 42 :title "T" :reviewed nil :comments nil :memos nil
+            :existing nil
+            :diffstat '(("a.el" :kind lines :added 12 :deleted 3)))
+      '("a.el" "b.el")
+    (let ((text (my-forge-ediff-review-test--sidebar-text)))
+      (should (string-match-p "a\\.el \\+12 -3$" text)))))
+
 (defmacro my-forge-ediff-review-test--pressing-spc-on (file &rest body)
   "Press SPC on the sidebar line of FILE, then run BODY in the sidebar."
   (declare (indent 1))
