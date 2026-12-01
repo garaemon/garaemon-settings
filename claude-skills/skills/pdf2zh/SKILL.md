@@ -2,7 +2,7 @@
 name: pdf2zh
 description: |
   Translate a PDF to Japanese (or another target language) with the `pdf2zh`
-  (PDFMathTranslate) CLI using Gemini. The CLI runs inside a hardened Docker
+  (PDFMathTranslate-next) CLI using Gemini. The CLI runs inside a hardened Docker
   container with a read-only Gemini API key file mount. Outputs a monolingual
   PDF and a bilingual side-by-side PDF while preserving formulas and layout.
   Trigger when the user wants a PDF translated, or says things like
@@ -16,8 +16,8 @@ allowed-tools: Bash($CLAUDE_PLUGIN_ROOT/skills/pdf2zh/run.sh:*)
 # pdf2zh Skill
 
 Translate a PDF file using the
-[PDFMathTranslate](https://github.com/PDFMathTranslate/PDFMathTranslate) CLI
-(`pdf2zh`) backed by Gemini. The CLI runs inside a hardened Docker container
+[PDFMathTranslate-next](https://github.com/PDFMathTranslate-next/PDFMathTranslate-next)
+CLI (`pdf2zh`) backed by Gemini. The CLI runs inside a hardened Docker container
 so it cannot touch the host filesystem beyond the single input PDF, the chosen
 output directory, and a read-only mount of the Gemini API key.
 
@@ -46,7 +46,9 @@ output directory, and a read-only mount of the Gemini API key.
      "$CLAUDE_PLUGIN_ROOT/skills/pdf2zh"
    ```
 
-   Rebuild after updating the skill to pick up script or dependency changes.
+   The build downloads about 340 MB of layout model, fonts, and cmaps, and
+   bakes them into the image. Rebuild after updating the skill to pick up
+   script or dependency changes.
 
 ## Usage
 
@@ -59,17 +61,19 @@ run.sh <input.pdf> [--output DIR] [--source-lang LANG] [--target-lang LANG]
 | --- | --- | --- |
 | `<input.pdf>` | (required) | Absolute or relative path to the source PDF |
 | `--output DIR` | `/tmp/pdf2zh` | Directory the translated PDFs are written to |
-| `--source-lang LANG` | `en` | Source language code (pdf2zh `-li`) |
-| `--target-lang LANG` | `ja` | Target language code (pdf2zh `-lo`) |
+| `--source-lang LANG` | `en` | Source language code (pdf2zh `--lang-in`) |
+| `--target-lang LANG` | `ja` | Target language code (pdf2zh `--lang-out`) |
 | `--model MODEL` | `${PDF2ZH_GEMINI_MODEL:-gemini-3.5-flash}` | Gemini model name |
-| `--pages RANGE` | (all pages) | Page range, e.g. `1-3,5` (pdf2zh `-p`) |
+| `--pages RANGE` | (all pages) | Page range, e.g. `1-3,5` (pdf2zh `--pages`) |
 
 Arguments after a literal `--` are forwarded to pdf2zh verbatim, for cases
-where an advanced flag is needed.
+where an advanced flag is needed. The container refuses flags that would
+select another translation engine, start the web UI, enable debug logging,
+or send data anywhere but Gemini; see the list in `entrypoint.sh`.
 
 ### Output file naming contract
 
-pdf2zh writes two files into the output directory, named from the input
+`run.sh` writes two files into the output directory, named from the input
 basename:
 
 - `<basename>-mono.pdf` — translated text only
@@ -77,6 +81,9 @@ basename:
 
 These names are a stable contract so downstream skills (e.g. a future
 Paperpile uploader) can find the files without additional configuration.
+pdf2zh-next itself names them `<basename>.no_watermark.<lang>.<kind>.pdf`,
+and `run.sh` renames them. pdf2zh-next also leaves the extracted glossary as
+`<basename>.no_watermark.<lang>.glossary.csv`.
 
 ### Example invocations
 
@@ -103,6 +110,10 @@ Each `run.sh` invocation starts a container with:
 - Input PDF mounted read-only at `/input/<basename>.pdf`
 - Output directory mounted read-write at `/output`
 - `--network bridge` (outbound only; required to reach the Gemini API)
+- Layout model, fonts, and cmaps baked into the image at build time, each
+  verified against a hash shipped in babeldoc, so a run downloads nothing
+- Gemini forced as the translation engine; the API key reaches pdf2zh through
+  an environment variable, never the command line
 
 `run.sh` additionally guards against common misconfigurations before
 launching:
