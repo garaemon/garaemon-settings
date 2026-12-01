@@ -147,6 +147,49 @@ test_api_key_flag_rejected() {
   echo "  OK"
 }
 
+test_ollama_mode_needs_no_key() {
+  echo "Test: Ollama mode starts without a Gemini key"
+  local output
+  local exit_status=0
+  output=$(docker run --rm --network none --read-only --tmpfs /tmp \
+      -e TRANSLATION_ENGINE=ollama \
+      "${IMAGE}" --help 2>&1) || exit_status=$?
+  if (( exit_status != 0 )); then
+    fail "expected --help in Ollama mode to exit 0; got ${exit_status}. output: ${output}"
+  fi
+  echo "  OK"
+}
+
+test_ollama_mode_rejects_gemini() {
+  echo "Test: Ollama mode rejects switching back to Gemini"
+  local output
+  local exit_status=0
+  output=$(docker run --rm --network none \
+      -e TRANSLATION_ENGINE=ollama \
+      "${IMAGE}" /input/paper.pdf --gemini 2>&1) || exit_status=$?
+  if (( exit_status == 0 )); then
+    fail "expected --gemini to be rejected in Ollama mode; got exit 0"
+  fi
+  grep -q "not allowed" <<<"${output}" \
+    || fail "expected 'not allowed'; got: ${output}"
+  echo "  OK"
+}
+
+test_unknown_engine_rejected() {
+  echo "Test: entrypoint rejects an unknown TRANSLATION_ENGINE"
+  local output
+  local exit_status=0
+  output=$(docker run --rm --network none \
+      -e TRANSLATION_ENGINE=siliconflowfree \
+      "${IMAGE}" --help 2>&1) || exit_status=$?
+  if (( exit_status == 0 )); then
+    fail "expected an unknown engine to be rejected; got exit 0"
+  fi
+  grep -q "TRANSLATION_ENGINE" <<<"${output}" \
+    || fail "expected stderr to mention TRANSLATION_ENGINE; got: ${output}"
+  echo "  OK"
+}
+
 readonly PROXY_TEST_SUFFIX="smoke-$$"
 readonly PROXY_TEST_NETWORK="pdf2zh-${PROXY_TEST_SUFFIX}"
 readonly PROXY_TEST_PROXY="pdf2zh-proxy-${PROXY_TEST_SUFFIX}"
@@ -267,6 +310,9 @@ main() {
   test_term_engine_rejected
   test_rpc_doclayout_rejected
   test_api_key_flag_rejected
+  test_ollama_mode_needs_no_key
+  test_ollama_mode_rejects_gemini
+  test_unknown_engine_rejected
   run_proxy_tests
   echo "All pdf2zh smoke tests passed."
 }

@@ -56,8 +56,10 @@ These need a malicious redirect target, TLS peer, or hostname. The only outbound
 destination is the trusted Gemini endpoint, and the input is a local PDF path,
 never a URL we follow. `egress_proxy.py` enforces the destination: the
 translator container sits on an internal network, and the proxy tunnels only
-to `generativelanguage.googleapis.com:443`. The layout model, fonts, and
-cmaps are downloaded at image build time, not at run time. Dismiss as *tolerable risk*.
+to `generativelanguage.googleapis.com:443`. With `--engine ollama`, the proxy
+relays only to the host's Ollama port and Gemini is unreachable. The layout
+model, fonts, and cmaps are downloaded at image build time, not at run time.
+Dismiss as *tolerable risk*.
 
 ### Reachable, and contained rather than absent
 
