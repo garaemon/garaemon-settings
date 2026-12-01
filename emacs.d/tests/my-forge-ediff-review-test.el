@@ -517,5 +517,31 @@ The sidebar buffer is global and named, so it is killed afterwards."
     (should (string-match-p "a\\.el \\[1c/1m/1t\\]"
                             (my-forge-ediff-review-test--sidebar-text)))))
 
+(defmacro my-forge-ediff-review-test--pressing-spc-on (file &rest body)
+  "Press SPC on the sidebar line of FILE, then run BODY in the sidebar."
+  (declare (indent 1))
+  `(my-forge-ediff-review-test--with-sidebar
+       (list :num 42 :title "T" :reviewed nil :comments nil :memos nil
+             :existing nil)
+       '("a.el" "b.el")
+     (my-forge-ediff-review--render-sidebar)
+     (with-current-buffer my-forge-ediff-review--sidebar-name
+       (goto-char (point-min))
+       (search-forward ,file)
+       (call-interactively (key-binding (kbd "SPC")))
+       ,@body)))
+
+(ert-deftest my-forge-ediff-review-sidebar-spc-should-toggle-reviewed ()
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--pressing-spc-on "b.el"
+    (should (my-forge-ediff-review-model-reviewed-p
+             (plist-get my-forge-ediff-review--session :reviewed) "b.el"))))
+
+(ert-deftest my-forge-ediff-review-sidebar-spc-should-keep-point-on-the-file ()
+  "Point stays put, the same as `d', rather than advancing like dired."
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--pressing-spc-on "b.el"
+    (should (equal "b.el" (my-forge-ediff-review--sidebar-file-at-point)))))
+
 (provide 'my-forge-ediff-review-test)
 ;;; my-forge-ediff-review-test.el ends here
