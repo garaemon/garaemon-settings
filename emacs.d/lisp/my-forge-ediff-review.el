@@ -351,7 +351,7 @@ for the scalar node id beside the connection."
            pageInfo{ hasNextPage endCursor }
            nodes{
              id state body submittedAt author{login} url
-             reactionGroups{ content reactions{ totalCount } viewerHasReacted }
+             reactionGroups{ content reactors{ totalCount } viewerHasReacted }
            }
          }
        }
