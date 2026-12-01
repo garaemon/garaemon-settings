@@ -282,6 +282,93 @@ merely being concatenated."
     (should (eq 'untouched
                 (plist-get my-forge-ediff-review--session :existing)))))
 
+;;;; Outdated thread overlays
+
+(defun my-forge-ediff-review-test--card-at (line)
+  "Return the review overlay card rendered after LINE, or nil."
+  (save-excursion
+    (goto-char (point-min))
+    (forward-line (1- line))
+    (car (delq nil
+               (mapcar (lambda (overlay)
+                         (and (overlay-get overlay 'my-forge-ediff-review)
+                              (overlay-get overlay 'after-string)))
+                       (overlays-in (line-end-position)
+                                    (line-end-position)))))))
+
+(defmacro my-forge-ediff-review-test--with-overlaid-thread (thread &rest body)
+  "Run BODY in a 20-line revision buffer overlaid with existing THREAD."
+  (declare (indent 1))
+  `(with-temp-buffer
+     (insert (mapconcat #'number-to-string (number-sequence 1 20) "\n"))
+     (setq-local my-magit-ediff--buf-file "a.el")
+     (setq-local my-magit-ediff--buf-rev "head")
+     (let ((my-forge-ediff-review--session
+            (list :base-rev "base" :head-rev "head"
+                  :comments nil :memos nil :existing (list ,thread))))
+       (my-forge-ediff-review--reapply-overlays)
+       ,@body)))
+
+(ert-deftest my-forge-ediff-review-marks-an-outdated-thread ()
+  "The header says so and the card is painted with the outdated face."
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--with-overlaid-thread
+      (list :path "a.el" :line 3 :side "RIGHT" :body "stale"
+            :author "alice" :outdated t :thread-id "T1")
+    (let ((card (my-forge-ediff-review-test--card-at 3)))
+      (should card)
+      (should (string-match-p "(outdated)" card))
+      (should (eq 'my-forge-ediff-review-outdated-comment-face
+                  (get-text-property 1 'face card))))))
+
+(ert-deftest my-forge-ediff-review-leaves-a-current-thread-unmarked ()
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--with-overlaid-thread
+      (list :path "a.el" :line 3 :side "RIGHT" :body "current"
+            :author "alice" :outdated nil :thread-id "T1")
+    (let ((card (my-forge-ediff-review-test--card-at 3)))
+      (should card)
+      (should-not (string-match-p "(outdated)" card))
+      (should (eq 'my-forge-ediff-review-existing-comment-face
+                  (get-text-property 1 'face card))))))
+
+;;;; Opening at GitHub
+
+(defmacro my-forge-ediff-review-test--capture-browse (place &rest body)
+  "Run BODY with `browse-url' recording its argument into PLACE."
+  (declare (indent 1))
+  `(cl-letf (((symbol-function 'browse-url)
+              (lambda (url &rest _) (setq ,place url))))
+     ,@body))
+
+(ert-deftest my-forge-ediff-review-opens-the-thread-under-point ()
+  "A line carrying a posted thread opens that comment, not the PR page."
+  (skip-unless my-forge-ediff-review-test--available)
+  (let ((opened nil))
+    (my-forge-ediff-review-test--with-overlaid-thread
+        (list :path "a.el" :line 3 :side "RIGHT" :body "hi" :author "alice"
+              :thread-id "T1" :url "https://github.com/o/r/pull/1#r1")
+      (goto-char (point-min))
+      (forward-line 2)
+      (my-forge-ediff-review-test--capture-browse opened
+        (my-forge-ediff-review-open-at-github)))
+    (should (equal "https://github.com/o/r/pull/1#r1" opened))))
+
+(ert-deftest my-forge-ediff-review-falls-back-to-the-pr-page ()
+  "A line with no thread on it opens the pull request itself."
+  (skip-unless my-forge-ediff-review-test--available)
+  (let ((opened nil))
+    (my-forge-ediff-review-test--with-overlaid-thread
+        (list :path "a.el" :line 3 :side "RIGHT" :body "hi" :author "alice"
+              :thread-id "T1" :url "https://github.com/o/r/pull/1#r1")
+      (setf (plist-get my-forge-ediff-review--session :owner) "garaemon")
+      (setf (plist-get my-forge-ediff-review--session :repo) "emacs.d")
+      (setf (plist-get my-forge-ediff-review--session :num) 42)
+      (goto-char (point-min))
+      (my-forge-ediff-review-test--capture-browse opened
+        (my-forge-ediff-review-open-at-github)))
+    (should (equal "https://github.com/garaemon/emacs.d/pull/42" opened))))
+
 ;;;; GraphQL schema fields
 
 ;; GitHub rejects the whole query when one field is unknown, so a wrong
@@ -293,6 +380,141 @@ merely being concatenated."
                   (not (string-match-p "reactions *{" query))))
            (list my-forge-ediff-review--conversation-query
                  my-forge-ediff-review--threads-query))))
+
+;;;; Annotated-line navigation
+
+(defmacro my-forge-ediff-review-test--in-revision-buffer (session &rest body)
+  "Run BODY in a 20-line revision buffer with SESSION active.
+The buffer carries the file/rev locals that `--current-context' reads,
+so navigation resolves a path and side the way it does during a review."
+  (declare (indent 1))
+  `(with-temp-buffer
+     (insert (mapconcat #'number-to-string (number-sequence 1 20) "\n"))
+     (setq-local my-magit-ediff--buf-file "a.el")
+     (setq-local my-magit-ediff--buf-rev "head")
+     (let ((my-forge-ediff-review--session ,session))
+       ,@body)))
+
+(defun my-forge-ediff-review-test--nav-session ()
+  "Return a session annotating a.el at lines 5 (twice) and 12."
+  (list :base-rev "base" :head-rev "head"
+        :existing (list (list :path "a.el" :line 5 :side "RIGHT"
+                              :thread-id "T1" :body "x"))
+        :comments (list (list :path "a.el" :line 12 :side "RIGHT" :body "c"))
+        :memos (list (list :path "a.el" :line 5 :side "RIGHT" :body "m"))))
+
+(ert-deftest my-forge-ediff-review-next-annotation-walks-forward ()
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--in-revision-buffer
+      (my-forge-ediff-review-test--nav-session)
+    (goto-char (point-min))
+    (my-forge-ediff-review-next-annotation)
+    (should (= 5 (line-number-at-pos)))
+    (my-forge-ediff-review-next-annotation)
+    (should (= 12 (line-number-at-pos)))))
+
+(ert-deftest my-forge-ediff-review-next-annotation-wraps-at-the-end ()
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--in-revision-buffer
+      (my-forge-ediff-review-test--nav-session)
+    (goto-char (point-max))
+    (my-forge-ediff-review-next-annotation)
+    (should (= 5 (line-number-at-pos)))))
+
+(ert-deftest my-forge-ediff-review-prev-annotation-walks-backward ()
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--in-revision-buffer
+      (my-forge-ediff-review-test--nav-session)
+    (goto-char (point-min))
+    (forward-line 14)
+    (my-forge-ediff-review-prev-annotation)
+    (should (= 12 (line-number-at-pos)))
+    (my-forge-ediff-review-prev-annotation)
+    (should (= 5 (line-number-at-pos)))))
+
+(ert-deftest my-forge-ediff-review-annotation-visits-a-shared-line-once ()
+  "A line carrying both a memo and a thread is one stop, not two."
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--in-revision-buffer
+      (my-forge-ediff-review-test--nav-session)
+    (goto-char (point-min))
+    (my-forge-ediff-review-next-annotation)
+    (should (= 5 (line-number-at-pos)))
+    (my-forge-ediff-review-next-annotation)
+    (should (= 12 (line-number-at-pos)))))
+
+(ert-deftest my-forge-ediff-review-annotation-errors-when-file-is-clean ()
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--in-revision-buffer
+      (list :base-rev "base" :head-rev "head"
+            :existing nil :comments nil :memos nil)
+    (should-error (my-forge-ediff-review-next-annotation)
+                  :type 'user-error)))
+
+;;;; Sidebar rendering
+
+(defmacro my-forge-ediff-review-test--with-sidebar (session files &rest body)
+  "Run BODY with SESSION active, FILES as the engine file list, and cleanup.
+The sidebar buffer is global and named, so it is killed afterwards."
+  (declare (indent 2))
+  `(let ((my-forge-ediff-review--session ,session)
+         (my-magit-ediff--files ,files)
+         (my-magit-ediff--current-index 0))
+     (unwind-protect
+         (progn ,@body)
+       (let ((buf (get-buffer my-forge-ediff-review--sidebar-name)))
+         (when (buffer-live-p buf)
+           (kill-buffer buf))))))
+
+(defun my-forge-ediff-review-test--sidebar-text ()
+  "Render the sidebar and return its text."
+  (my-forge-ediff-review--render-sidebar)
+  (with-current-buffer my-forge-ediff-review--sidebar-name
+    (buffer-string)))
+
+(ert-deftest my-forge-ediff-review-sidebar-shows-unresolved-thread-counts ()
+  "A file with discussion on GitHub advertises it before being opened."
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--with-sidebar
+      (list :num 42 :title "T" :reviewed nil :comments nil :memos nil
+            :existing (list (list :path "a.el" :line 1 :side "RIGHT"
+                                  :thread-id "T1" :resolved nil)
+                            (list :path "a.el" :line 1 :side "RIGHT"
+                                  :thread-id "T1" :resolved nil)
+                            (list :path "a.el" :line 9 :side "RIGHT"
+                                  :thread-id "T2" :resolved t)))
+      '("a.el" "b.el")
+    (let ((text (my-forge-ediff-review-test--sidebar-text)))
+      ;; Two distinct threads, one of them still unresolved.
+      (should (string-match-p "a\\.el \\[2t/1u\\]" text))
+      ;; An untouched file stays quiet.
+      (should (string-match-p "b\\.el$" (car (last (split-string text "\n" t))))))))
+
+(ert-deftest my-forge-ediff-review-sidebar-counts-threads-not-replies ()
+  "Ten replies on one thread must not read as ten things to look at."
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--with-sidebar
+      (list :num 42 :title "T" :reviewed nil :comments nil :memos nil
+            :existing (mapcar (lambda (_)
+                                (list :path "a.el" :line 1 :side "RIGHT"
+                                      :thread-id "T1" :resolved nil))
+                              (number-sequence 1 10)))
+      '("a.el")
+    (should (string-match-p "a\\.el \\[1t/1u\\]"
+                            (my-forge-ediff-review-test--sidebar-text)))))
+
+(ert-deftest my-forge-ediff-review-sidebar-combines-pending-and-existing ()
+  "Own pending entries and GitHub threads appear in one suffix."
+  (skip-unless my-forge-ediff-review-test--available)
+  (my-forge-ediff-review-test--with-sidebar
+      (list :num 42 :title "T" :reviewed nil
+            :comments (list (list :path "a.el" :line 3 :side "RIGHT" :body "c"))
+            :memos (list (list :path "a.el" :line 4 :side "RIGHT" :body "m"))
+            :existing (list (list :path "a.el" :line 1 :side "RIGHT"
+                                  :thread-id "T1" :resolved t)))
+      '("a.el")
+    (should (string-match-p "a\\.el \\[1c/1m/1t\\]"
+                            (my-forge-ediff-review-test--sidebar-text)))))
 
 (provide 'my-forge-ediff-review-test)
 ;;; my-forge-ediff-review-test.el ends here

@@ -46,6 +46,7 @@
 
 ;;; Code:
 
+(require 'browse-url)
 (require 'cl-lib)
 (require 'ghub)
 (require 'my-magit-ediff)
@@ -259,6 +260,7 @@ worse than one that is visibly absent."
 (defvar my-forge-ediff-review-conversation-mode-map
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "g") #'my-forge-ediff-review-show-conversation)
+    (define-key map (kbd "o") #'my-forge-ediff-review-open-at-github)
     (define-key map (kbd "q") #'quit-window)
     map)
   "Keys composed over the conversation buffer's major mode.")
@@ -447,10 +449,11 @@ refreshed from GitHub in the background; `g' refetches, `q' buries it."
            pageInfo{ hasNextPage endCursor }
            nodes{
              id
-             isResolved path line originalLine diffSide
+             isResolved isOutdated path line originalLine originalStartLine
+             diffSide
              comments(first:100){
                nodes{
-                 databaseId body createdAt author{login}
+                 databaseId body createdAt author{login} url
                  reactionGroups{ content reactors{ totalCount } viewerHasReacted }
                }
              }
@@ -494,6 +497,25 @@ another PR's files, at line numbers that mean nothing there."
       (my-forge-ediff-review--refresh-all-buffers)
       (message "Loaded %d existing review comment(s)." (length entries)))))
 
+(defun my-forge-ediff-review-open-at-github ()
+  "Open the review thread at point at GitHub, or the PR page if there is none.
+The escape hatch for everything this buffer cannot show: rendered
+markdown, image diffs, and every action not implemented here.  Works
+from the sidebar and the conversation buffer too, where there is no line
+under point and the PR page is the right answer."
+  (interactive)
+  (my-forge-ediff-review--ensure-session)
+  (let* ((s my-forge-ediff-review--session)
+         (entry (my-forge-ediff-review--existing-at-point))
+         (url (or (plist-get entry :url)
+                  (my-forge-ediff-review-model-pullreq-url
+                   (plist-get s :host)
+                   (plist-get s :owner)
+                   (plist-get s :repo)
+                   (plist-get s :num)))))
+    (message "Opening %s" url)
+    (browse-url url)))
+
 (defun my-forge-ediff-review-refresh ()
   "Refetch the PR's review threads and conversation from GitHub.
 Bound to `g' wherever a review buffer takes keys.  Both fetches run
@@ -533,6 +555,17 @@ header (author and timestamp) does not fit."
   '((((background light)) :background "#eaeef2" :foreground "#57606a")
     (((background dark))  :background "#21262d" :foreground "#8b949e"))
   "Face for existing review comments already posted to the PR on GitHub."
+  :group 'my-forge-ediff-review)
+
+(defface my-forge-ediff-review-outdated-comment-face
+  '((((background light)) :background "#fff1e5" :foreground "#8a6d3b"
+     :slant italic)
+    (((background dark))  :background "#2d1a00" :foreground "#c9a227"
+     :slant italic))
+  "Face for review comments whose line no longer matches the current head.
+Distinct from `my-forge-ediff-review-existing-comment-face' because the
+card is sitting at a line number from an older commit: the text is worth
+reading, its position is not worth trusting."
   :group 'my-forge-ediff-review)
 
 (defcustom my-forge-ediff-review-dim-diff-faces t
@@ -640,23 +673,33 @@ one-line summary instead of the full box."
   "Overlay existing review comments in ENTRIES matching FILE and SIDE.
 Each card header carries the author, the comment's posting time and a
 resolved marker so it is clearly distinguished from the reviewer's own
-pending comments."
+pending comments.
+
+A thread GitHub reports as outdated is marked and painted differently.
+Its line number counts positions in an older head, so the card lands
+wherever that number falls in the current file -- which may be unrelated
+code.  Saying so is the honest minimum; moving the card to where the
+line went is a separate, much harder problem."
   (dolist (entry (my-forge-ediff-review-model-entries-for-side
                   entries file side))
     (let* ((author (or (plist-get entry :author) "reviewer"))
            (time (my-forge-ediff-review-model-format-time
                   (plist-get entry :created-at)))
            (resolved (if (plist-get entry :resolved) " (resolved)" ""))
+           (outdated (plist-get entry :outdated))
            (header (concat author
                            (if (string-empty-p time) "" (concat "  " time))
-                           resolved)))
+                           resolved
+                           (if outdated " (outdated)" ""))))
       (my-forge-ediff-review--put-overlay
        (current-buffer)
        (plist-get entry :line)
        "◈" header
        (my-forge-ediff-review-model-append-reactions
         (plist-get entry :body) (plist-get entry :reactions))
-       'my-forge-ediff-review-existing-comment-face))))
+       (if outdated
+           'my-forge-ediff-review-outdated-comment-face
+         'my-forge-ediff-review-existing-comment-face)))))
 
 (defun my-forge-ediff-review--put-side-overlays (entries file side glyph header face)
   "Overlay each of ENTRIES matching FILE and SIDE as a GLYPH/HEADER card.
@@ -711,8 +754,11 @@ file/rev locals set by `my-magit-ediff--create-revision-buffer'."
       (define-key map (kbd "D") #'my-forge-ediff-review-show-conversation)
       (define-key map (kbd "c") #'my-forge-ediff-review-toggle-cards)
       (define-key map (kbd "g") #'my-forge-ediff-review-refresh)
+      (define-key map (kbd "o") #'my-forge-ediff-review-open-at-github)
       (define-key map (kbd "n") #'my-forge-ediff-review-next-diff)
       (define-key map (kbd "p") #'my-forge-ediff-review-prev-diff)
+      (define-key map (kbd "]") #'my-forge-ediff-review-next-annotation)
+      (define-key map (kbd "[") #'my-forge-ediff-review-prev-annotation)
       (define-key map (kbd "q") #'my-forge-ediff-review-quit-ediff)
       (use-local-map map)
       (setq-local my-forge-ediff-review--keys-installed t))))
@@ -746,6 +792,56 @@ when it shows the head."
                       ((equal rev (plist-get s :head-rev)) "RIGHT"))))
           (when side
             (list :path file :line line :side side)))))))
+
+;;;; Moving between annotated lines
+
+(defun my-forge-ediff-review--annotated-lines ()
+  "Return the sorted lines carrying any review annotation in this buffer.
+Derived from the session rather than by scanning overlays: an overlay
+carries only a flag saying it belongs to the review, so it cannot say
+which line it annotates once found, and a collapsed card looks no
+different from an expanded one to a scan."
+  (let ((ctx (my-forge-ediff-review--current-context))
+        (s my-forge-ediff-review--session))
+    (when ctx
+      (my-forge-ediff-review-model-annotated-lines
+       (append (plist-get s :existing)
+               (plist-get s :comments)
+               (plist-get s :memos))
+       (plist-get ctx :path)
+       (plist-get ctx :side)))))
+
+(defun my-forge-ediff-review--goto-annotated-line (direction)
+  "Move point to the next annotated line in DIRECTION, `next\=' or `prev\='.
+Reports the position within the file so a wrap around the end is
+obvious rather than silently disorienting."
+  (my-forge-ediff-review--ensure-session)
+  (let ((lines (my-forge-ediff-review--annotated-lines)))
+    (unless lines
+      (user-error "No review comments or memos in this file"))
+    (let* ((current (line-number-at-pos))
+           (target (if (eq direction 'next)
+                       (my-forge-ediff-review-model-line-after lines current)
+                     (my-forge-ediff-review-model-line-before lines current)))
+           (wrapped (if (eq direction 'next)
+                        (<= target current)
+                      (>= target current))))
+      (goto-char (point-min))
+      (forward-line (1- target))
+      (message "Review annotation %d/%d%s"
+               (1+ (seq-position lines target))
+               (length lines)
+               (if wrapped " (wrapped)" "")))))
+
+(defun my-forge-ediff-review-next-annotation ()
+  "Move point to the next line carrying a review comment, memo or thread."
+  (interactive)
+  (my-forge-ediff-review--goto-annotated-line 'next))
+
+(defun my-forge-ediff-review-prev-annotation ()
+  "Move point to the previous line carrying a review comment, memo or thread."
+  (interactive)
+  (my-forge-ediff-review--goto-annotated-line 'prev))
 
 ;;;; Adding comments and memos
 
@@ -1180,6 +1276,7 @@ C-c C-c submits, C-c C-k cancels. HTML comments are stripped. -->\n\n"
     (define-key map (kbd "d") #'my-forge-ediff-review-sidebar-toggle-reviewed)
     (define-key map (kbd "D") #'my-forge-ediff-review-show-conversation)
     (define-key map (kbd "g") #'my-forge-ediff-review-refresh)
+    (define-key map (kbd "o") #'my-forge-ediff-review-open-at-github)
     (define-key map (kbd "n") #'next-line)
     (define-key map (kbd "p") #'previous-line)
     (define-key map (kbd "q") #'my-forge-ediff-review-sidebar-quit)
@@ -1192,18 +1289,25 @@ C-c C-c submits, C-c C-k cancels. HTML comments are stripped. -->\n\n"
   (setq truncate-lines t))
 
 (defun my-forge-ediff-review--file-counts (path)
-  "Return a cons (COMMENT-COUNT . MEMO-COUNT) of entries for PATH."
-  (cons (my-forge-ediff-review-model-count-for-file
-         (plist-get my-forge-ediff-review--session :comments) path)
-        (my-forge-ediff-review-model-count-for-file
-         (plist-get my-forge-ediff-review--session :memos) path)))
+  "Return (COMMENTS MEMOS THREADS UNRESOLVED) counts for PATH.
+COMMENTS and MEMOS are the reviewer\='s own pending entries; THREADS and
+UNRESOLVED describe the discussion already on GitHub, counted per thread
+so one long back-and-forth does not read as many separate ones."
+  (let ((threads (my-forge-ediff-review-model-count-threads-for-file
+                  (plist-get my-forge-ediff-review--session :existing) path)))
+    (list (my-forge-ediff-review-model-count-for-file
+           (plist-get my-forge-ediff-review--session :comments) path)
+          (my-forge-ediff-review-model-count-for-file
+           (plist-get my-forge-ediff-review--session :memos) path)
+          (car threads)
+          (cdr threads))))
 
 (defun my-forge-ediff-review--insert-sidebar-file (file current-p reviewed-p)
   "Insert one sidebar line for FILE carrying its path as a text property.
 CURRENT-P highlights the file open in ediff; REVIEWED-P picks the box."
   (let* ((counts (my-forge-ediff-review--file-counts file))
-         (text (my-forge-ediff-review-model-format-file-line
-                file current-p reviewed-p (car counts) (cdr counts)))
+         (text (apply #'my-forge-ediff-review-model-format-file-line
+                      file current-p reviewed-p counts))
          (start (point)))
     (insert text "\n")
     (put-text-property start (point) 'my-forge-ediff-review-file file)

@@ -53,6 +53,25 @@ list is not modified."
   (cl-count-if (lambda (entry) (equal (plist-get entry :path) path))
                entries))
 
+(defun my-forge-ediff-review-model-count-threads-for-file (entries path)
+  "Return (TOTAL . UNRESOLVED) thread counts for PATH within ENTRIES.
+ENTRIES are existing review comments, and several of them can belong to
+one thread, so threads are counted by distinct :thread-id rather than by
+entry -- a ten-reply discussion is one thread\='s worth of attention, not
+ten.  UNRESOLVED counts the threads whose :resolved is nil, which is the
+number that actually still asks something of the reviewer."
+  (let ((seen nil)
+        (total 0)
+        (unresolved 0))
+    (dolist (entry entries (cons total unresolved))
+      (when (equal (plist-get entry :path) path)
+        (let ((id (plist-get entry :thread-id)))
+          (unless (member id seen)
+            (push id seen)
+            (setq total (1+ total))
+            (unless (plist-get entry :resolved)
+              (setq unresolved (1+ unresolved)))))))))
+
 (defun my-forge-ediff-review-model-entries-for-side (entries path side)
   "Return entries in ENTRIES whose :path is PATH and :side is SIDE."
   (cl-remove-if-not
@@ -61,26 +80,70 @@ list is not modified."
           (equal (plist-get entry :side) side)))
    entries))
 
+(defun my-forge-ediff-review-model-annotated-lines (entries path side)
+  "Return the sorted, distinct :line numbers of ENTRIES on PATH and SIDE.
+Several entries can share one line -- a pending comment, a memo and a
+posted thread all at once -- so the result is deduplicated: navigation
+should visit a line once, not once per annotation on it."
+  (sort (delete-dups
+         (delq nil
+               (mapcar (lambda (entry) (plist-get entry :line))
+                       (my-forge-ediff-review-model-entries-for-side
+                        entries path side))))
+        #'<))
+
+(defun my-forge-ediff-review-model-line-after (lines line)
+  "Return the first of sorted LINES greater than LINE, wrapping to the first.
+Returns nil when LINES is empty.  Wrapping makes the annotations on a
+file a cycle, which is what you want when walking a review: the point of
+`next\=' is to reach the next thing to read, not to stop at the bottom."
+  (when lines
+    (or (seq-find (lambda (candidate) (> candidate line)) lines)
+        (car lines))))
+
+(defun my-forge-ediff-review-model-line-before (lines line)
+  "Return the last of sorted LINES less than LINE, wrapping to the last.
+Returns nil when LINES is empty."
+  (when lines
+    (or (car (last (seq-filter (lambda (candidate) (< candidate line)) lines)))
+        (car (last lines)))))
+
 ;;;; Sidebar line formatting
 
-(defun my-forge-ediff-review-model--counts-suffix (comment-count memo-count)
-  "Return a trailing count string for COMMENT-COUNT and MEMO-COUNT.
-Empty when both are zero so untouched files stay visually quiet."
-  (if (and (zerop comment-count) (zerop memo-count))
-      ""
-    (format " [%dc/%dm]" comment-count memo-count)))
+(defun my-forge-ediff-review-model--counts-suffix
+    (comment-count memo-count &optional thread-count unresolved-count)
+  "Return a trailing count string for a sidebar file line.
+COMMENT-COUNT and MEMO-COUNT are the reviewer\='s own pending entries;
+THREAD-COUNT and UNRESOLVED-COUNT describe the discussion already posted
+on GitHub.  Zero-valued fields are dropped and the suffix is empty when
+every count is zero, so untouched files stay visually quiet and what is
+left on a busy file is only what is worth reading."
+  (let ((parts (delq nil
+                     (list (and (> comment-count 0)
+                                (format "%dc" comment-count))
+                           (and (> memo-count 0)
+                                (format "%dm" memo-count))
+                           (and thread-count (> thread-count 0)
+                                (format "%dt" thread-count))
+                           (and unresolved-count (> unresolved-count 0)
+                                (format "%du" unresolved-count))))))
+    (if parts
+        (concat " [" (mapconcat #'identity parts "/") "]")
+      "")))
 
 (defun my-forge-ediff-review-model-format-file-line
-    (file current-p reviewed-p comment-count memo-count)
+    (file current-p reviewed-p comment-count memo-count
+          &optional thread-count unresolved-count)
   "Return the sidebar text line for FILE.
 CURRENT-P marks the file shown in ediff with a leading caret.
-REVIEWED-P selects the checkbox glyph.  COMMENT-COUNT and MEMO-COUNT are
-appended only when non-zero."
+REVIEWED-P selects the checkbox glyph.  COMMENT-COUNT, MEMO-COUNT,
+THREAD-COUNT and UNRESOLVED-COUNT are appended only when non-zero, so
+the discussion waiting in a file is visible before it is opened."
   (let ((pointer (if current-p "> " "  "))
         (checkbox (if reviewed-p "[x] " "[ ] ")))
     (concat pointer checkbox file
             (my-forge-ediff-review-model--counts-suffix
-             comment-count memo-count))))
+             comment-count memo-count thread-count unresolved-count))))
 
 ;;;; Commit history
 
@@ -506,8 +569,12 @@ alist `((data . PAYLOAD))'.  Both resolve to PAYLOAD here."
 (defun my-forge-ediff-review-model-parse-review-threads (response)
   "Parse a GitHub reviewThreads GraphQL RESPONSE into overlay entries.
 Each entry is a plist (:path :line :side :body :author :created-at
-:resolved :thread-id :reply-to-id) where :side is \"LEFT\"/\"RIGHT\" and
-:resolved reflects the thread.  :created-at is the comment's ISO8601
+:resolved :outdated :thread-id :reply-to-id) where :side is
+\"LEFT\"/\"RIGHT\" and :resolved reflects the thread.  :outdated marks a
+thread whose line no longer describes the current head: either GitHub
+said so, or it returned no current line at all and :line fell back to
+`originalLine', which counts positions in an older commit.
+:created-at is the comment's ISO8601
 timestamp.  :thread-id and :reply-to-id identify the thread and
 its first comment so replies can be posted to it.  GitHub
 exposes `path', `line', `originalLine' and `diffSide' on the thread, not
@@ -531,8 +598,14 @@ hand over one accumulated node list."
                         (alist-get 'isResolved thread)))
              (thread-id (alist-get 'id thread))
              (path (alist-get 'path thread))
-             (line (or (alist-get 'line thread)
-                       (alist-get 'originalLine thread)))
+             (current-line (alist-get 'line thread))
+             (line (or current-line (alist-get 'originalLine thread)))
+             ;; Either signal means the line cannot be trusted: GitHub
+             ;; says the thread is outdated, or it gave no current line
+             ;; at all and the fallback counts positions in an older head.
+             (outdated (or (my-forge-ediff-review-model--truthy-p
+                            (alist-get 'isOutdated thread))
+                           (null current-line)))
              (side (alist-get 'diffSide thread))
              (comments (my-forge-ediff-review-model--graphql-nodes
                         thread 'comments))
@@ -541,10 +614,11 @@ hand over one accumulated node list."
           (dolist (comment comments)
             (let ((body (alist-get 'body comment))
                   (author (alist-get 'login (alist-get 'author comment)))
-                  (created-at (alist-get 'createdAt comment)))
+                  (created-at (alist-get 'createdAt comment))
+                  (url (alist-get 'url comment)))
               (push (list :path path :line line :side side :body body
                           :author author :created-at created-at
-                          :resolved resolved
+                          :resolved resolved :outdated outdated :url url
                           :reactions
                           (my-forge-ediff-review-model-parse-reactions comment)
                           :thread-id thread-id :reply-to-id reply-to-id)
@@ -591,6 +665,32 @@ so it is worth keeping once the conversation query has fetched it."
     (alist-get 'id pullreq)))
 
 ;;;; API host resolution
+
+(defun my-forge-ediff-review-model-web-host (apihost)
+  "Return the browser-facing host for a repository\='s APIHOST.
+APIHOST is what ghub uses to reach the API -- \"api.github.com\" for
+github.com, or something like \"ghe.example.com/api/v3\" for an
+Enterprise instance.  A browser wants the site itself, which is that
+with the API part taken off: any path suffix dropped, then a leading
+\"api.\" removed.  A nil or empty APIHOST means the default host.
+
+An Enterprise site genuinely served from a host beginning \"api.\" would
+be mangled by that second rule, but such a host cannot be told apart
+from github.com\='s API endpoint by inspection, and github.com is by far
+the likelier case."
+  (let* ((host (if (and (stringp apihost) (not (string-empty-p apihost)))
+                   apihost
+                 "api.github.com"))
+         (host (replace-regexp-in-string "/.*\\'" "" host)))
+    (if (string-prefix-p "api." host)
+        (substring host 4)
+      host)))
+
+(defun my-forge-ediff-review-model-pullreq-url (apihost owner repo num)
+  "Return the web URL of pull request NUM in OWNER/REPO served by APIHOST."
+  (format "https://%s/%s/%s/pull/%s"
+          (my-forge-ediff-review-model-web-host apihost)
+          owner repo num))
 
 (defun my-forge-ediff-review-model-resolve-host (apihost)
   "Return the ghub `:host' value for a forge repository's APIHOST.

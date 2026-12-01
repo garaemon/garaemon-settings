@@ -1,0 +1,40 @@
+name: Dotfiles Test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'dotfiles/**'
+      - 'claude-skills/**'
+      - '.github/workflows/dotfiles-test.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'dotfiles/**'
+      - 'claude-skills/**'
+      - '.github/workflows/dotfiles-test.yml'
+
+jobs:
+  pytest:
+    name: Pytest
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dotfiles
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+      - name: Install zsh
+        run: sudo apt-get update && sudo apt-get install -y zsh
+      # test_modify_claude_settings.py renders the settings.json template
+      # with chezmoi and skips without it.
+      - name: Install chezmoi
+        run: |
+          bash -c 'source ./install.sh && install_chezmoi'
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Install pytest
+        run: pip install pytest
+      - name: Run tests
+        run: python -m pytest tests/ -v
