@@ -369,5 +369,17 @@ merely being concatenated."
         (my-forge-ediff-review-open-at-github)))
     (should (equal "https://github.com/garaemon/emacs.d/pull/42" opened))))
 
+;;;; GraphQL schema fields
+
+;; GitHub rejects the whole query when one field is unknown, so a wrong
+;; reaction field name silently drops every thread and comment.
+(ert-deftest my-forge-ediff-review-queries-should-count-reactors ()
+  (should (cl-every
+           (lambda (query)
+             (and (string-match-p "reactors *{ *totalCount *}" query)
+                  (not (string-match-p "reactions *{" query))))
+           (list my-forge-ediff-review--conversation-query
+                 my-forge-ediff-review--threads-query))))
+
 (provide 'my-forge-ediff-review-test)
 ;;; my-forge-ediff-review-test.el ends here

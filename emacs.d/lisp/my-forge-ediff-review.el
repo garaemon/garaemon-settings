@@ -292,7 +292,7 @@ carry the slot, yields nil and leaves the buffer to that refresh."
            pageInfo{ hasNextPage endCursor }
            nodes{
              id databaseId body createdAt author{login} url
-             reactionGroups{ content reactions{ totalCount } viewerHasReacted }
+             reactionGroups{ content reactors{ totalCount } viewerHasReacted }
            }
          }
        }
@@ -396,7 +396,7 @@ refreshed from GitHub in the background; `g' refetches, `q' buries it."
              comments(first:100){
                nodes{
                  databaseId body createdAt author{login} url
-                 reactionGroups{ content reactions{ totalCount } viewerHasReacted }
+                 reactionGroups{ content reactors{ totalCount } viewerHasReacted }
                }
              }
            }
