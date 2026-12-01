@@ -38,7 +38,7 @@ RUN HOME=/opt/babeldoc-home babeldoc --warmup \
 # --read-only.
 ENV HOME=/tmp
 
-COPY entrypoint.sh link-assets.sh /app/
+COPY entrypoint.sh link-assets.sh egress_proxy.py /app/
 RUN chmod +x /app/entrypoint.sh /app/link-assets.sh \
     && mkdir -p /input /output /secrets \
     && chown pdf2zh:pdf2zh /output
