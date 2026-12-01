@@ -235,7 +235,7 @@ shows nothing rather than breaking the line."
   (delq nil
         (mapcar
          (lambda (group)
-           (let ((count (alist-get 'totalCount (alist-get 'reactions group)))
+           (let ((count (alist-get 'totalCount (alist-get 'reactors group)))
                  (emoji (cdr (assoc (format "%s" (alist-get 'content group))
                                     my-forge-ediff-review-model--reaction-emoji))))
              (and (integerp count) (> count 0) emoji (cons emoji count))))
