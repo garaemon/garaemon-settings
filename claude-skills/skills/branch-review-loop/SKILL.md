@@ -58,15 +58,15 @@ branch-review skill still checks it when the subagent writes it.
 5. Ask which model reviews the first iteration, with AskUserQuestion, quoting
    the `size` block ("N files, +X / -Y"). Offer these options, with these
    descriptions:
-   - **Sonnet 5.5**: everyday reviews; the default and the lowest price.
-   - **Opus 5.5**: diffs where Sonnet missed findings before; costs more than
+   - **Sonnet**: everyday reviews; the default and the lowest price.
+   - **Opus**: diffs where Sonnet missed findings before; costs more than
      Sonnet.
-   - **Fable 5.1**: large diffs, or diffs that touch concurrency, security
+   - **Fable**: large diffs, or diffs that touch concurrency, security
      boundaries, or shell execution; the highest price.
 
-   Mark Sonnet 5.5 as recommended, except when additions exceed 200 or the
+   Mark Sonnet as recommended, except when additions exceed 200 or the
    changed files include authentication, input boundaries, or shell execution,
-   where Fable 5.1 is the recommendation. When AskUserQuestion is unavailable
+   where Fable is the recommendation. When AskUserQuestion is unavailable
    or the run is non-interactive, skip the question and use `sonnet`.
 
 ### Loop
