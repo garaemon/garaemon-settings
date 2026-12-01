@@ -147,6 +147,97 @@ test_api_key_flag_rejected() {
   echo "  OK"
 }
 
+readonly PROXY_TEST_SUFFIX="smoke-$$"
+readonly PROXY_TEST_NETWORK="pdf2zh-${PROXY_TEST_SUFFIX}"
+readonly PROXY_TEST_PROXY="pdf2zh-proxy-${PROXY_TEST_SUFFIX}"
+readonly PROXY_TEST_UPSTREAM="pdf2zh-upstream-${PROXY_TEST_SUFFIX}"
+
+# Sends one request line through the egress proxy from a client on the
+# internal network and prints the proxy's status line. With a second
+# argument, also sends that HTTP request through the tunnel and prints the
+# upstream's status line.
+send_via_proxy() {
+  local request_line="$1"
+  local tunneled_request="${2:-}"
+  docker run --rm --network "${PROXY_TEST_NETWORK}" --entrypoint python \
+      "${IMAGE}" -I -c '
+import socket, sys
+sock = socket.create_connection((sys.argv[1], 3128), timeout=10)
+sock.sendall(sys.argv[2].encode() + b"\r\n\r\n")
+print(sock.recv(4096).decode().splitlines()[0])
+if sys.argv[3]:
+    sock.sendall(sys.argv[3].encode() + b"\r\n\r\n")
+    print(sock.recv(4096).decode().splitlines()[0])
+' "${PROXY_TEST_PROXY}" "${request_line}" "${tunneled_request}"
+}
+
+start_proxy_fixture() {
+  docker network create --internal "${PROXY_TEST_NETWORK}" >/dev/null
+  docker run -d --rm --name "${PROXY_TEST_UPSTREAM}" \
+      --network "${PROXY_TEST_NETWORK}" --entrypoint python \
+      "${IMAGE}" -I -m http.server 8000 --directory /app >/dev/null
+  docker run -d --rm --name "${PROXY_TEST_PROXY}" \
+      --network "${PROXY_TEST_NETWORK}" --read-only \
+      --entrypoint python "${IMAGE}" \
+      -I /app/egress_proxy.py --allow "${PROXY_TEST_UPSTREAM}:8000" >/dev/null
+  local attempt
+  for attempt in $(seq 1 50); do
+    if docker logs "${PROXY_TEST_PROXY}" 2>&1 | grep -q "listening"; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  fail "egress proxy did not start (attempts: ${attempt})"
+}
+
+stop_proxy_fixture() {
+  docker rm -f "${PROXY_TEST_PROXY}" "${PROXY_TEST_UPSTREAM}" \
+      >/dev/null 2>&1 || true
+  docker network rm "${PROXY_TEST_NETWORK}" >/dev/null 2>&1 || true
+}
+
+test_proxy_tunnels_allowed_target() {
+  echo "Test: egress proxy tunnels CONNECT to an allowed target"
+  local output
+  output=$(send_via_proxy "CONNECT ${PROXY_TEST_UPSTREAM}:8000 HTTP/1.1" \
+      "GET / HTTP/1.0") || fail "client failed: ${output}"
+  grep -q "^HTTP/1.1 200" <<<"${output}" \
+    || fail "expected the proxy to answer 200; got: ${output}"
+  grep -q "^HTTP/1.0 200" <<<"${output}" \
+    || fail "expected the upstream to answer 200 through the tunnel; got: ${output}"
+  echo "  OK"
+}
+
+test_proxy_rejects_unlisted_target() {
+  echo "Test: egress proxy rejects CONNECT to a target not on the allowlist"
+  local output
+  output=$(send_via_proxy "CONNECT api1.pdf2zh-next.com:443 HTTP/1.1") \
+    || fail "client failed: ${output}"
+  grep -q "^HTTP/1.1 403" <<<"${output}" \
+    || fail "expected 403; got: ${output}"
+  echo "  OK"
+}
+
+test_proxy_rejects_plain_http() {
+  echo "Test: egress proxy rejects plain HTTP requests"
+  local output
+  output=$(send_via_proxy "GET http://${PROXY_TEST_UPSTREAM}:8000/ HTTP/1.1") \
+    || fail "client failed: ${output}"
+  grep -q "^HTTP/1.1 405" <<<"${output}" \
+    || fail "expected 405; got: ${output}"
+  echo "  OK"
+}
+
+run_proxy_tests() {
+  trap stop_proxy_fixture EXIT
+  start_proxy_fixture
+  test_proxy_tunnels_allowed_target
+  test_proxy_rejects_unlisted_target
+  test_proxy_rejects_plain_http
+  stop_proxy_fixture
+  trap - EXIT
+}
+
 main() {
   test_missing_key_fails
   test_empty_key_fails
@@ -159,6 +250,7 @@ main() {
   test_term_engine_rejected
   test_rpc_doclayout_rejected
   test_api_key_flag_rejected
+  run_proxy_tests
   echo "All pdf2zh smoke tests passed."
 }
 
