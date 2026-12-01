@@ -1335,6 +1335,7 @@ C-c C-c submits, C-c C-k cancels. HTML comments are stripped. -->\n\n"
     (define-key map (kbd "RET") #'my-forge-ediff-review-sidebar-open)
     (define-key map (kbd "<mouse-1>") #'my-forge-ediff-review-sidebar-open)
     (define-key map (kbd "d") #'my-forge-ediff-review-sidebar-toggle-reviewed)
+    (define-key map (kbd "SPC") #'my-forge-ediff-review-sidebar-toggle-reviewed)
     (define-key map (kbd "D") #'my-forge-ediff-review-toggle-conversation)
     (define-key map (kbd "g") #'my-forge-ediff-review-refresh)
     (define-key map (kbd "o") #'my-forge-ediff-review-open-at-github)
