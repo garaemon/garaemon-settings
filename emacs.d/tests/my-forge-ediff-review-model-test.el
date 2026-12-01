@@ -488,7 +488,7 @@ LOCATION is an alist providing the thread-level `path', `line',
   `((reactionGroups
      . ,(mapcar (lambda (pair)
                   `((content . ,(car pair))
-                    (reactions (totalCount . ,(cdr pair)))))
+                    (reactors (totalCount . ,(cdr pair)))))
                 pairs))))
 
 (ert-deftest review-model-reactions-should-drop-empty-groups ()
