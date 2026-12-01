@@ -14,6 +14,11 @@ readonly DEFAULT_OUTPUT_DIR="/tmp/pdf2zh"
 readonly DEFAULT_SOURCE_LANG="en"
 readonly DEFAULT_TARGET_LANG="ja"
 readonly DEFAULT_MODEL="${PDF2ZH_GEMINI_MODEL:-gemini-3.5-flash}"
+readonly GEMINI_API_TARGET="generativelanguage.googleapis.com:443"
+readonly EGRESS_PROXY_PORT=3128
+readonly RUN_ID="$$-${RANDOM}"
+readonly INTERNAL_NETWORK="pdf2zh-internal-${RUN_ID}"
+readonly EGRESS_PROXY_NAME="pdf2zh-egress-${RUN_ID}"
 
 die() {
   echo "run.sh: error: $*" >&2
@@ -178,7 +183,9 @@ run_container() {
   fi
 
   docker run --rm \
-    --network bridge \
+    --network "${INTERNAL_NETWORK}" \
+    -e "HTTPS_PROXY=http://${EGRESS_PROXY_NAME}:${EGRESS_PROXY_PORT}" \
+    -e "HTTP_PROXY=http://${EGRESS_PROXY_NAME}:${EGRESS_PROXY_PORT}" \
     --read-only --tmpfs /tmp \
     --cap-drop ALL \
     --security-opt no-new-privileges \
@@ -188,6 +195,43 @@ run_container() {
     -v "${output_abs}:/output" \
     -v "${KEY_PATH}:/secrets/gemini.key:ro" \
     "${IMAGE_TAG}" "${pdf2zh_args[@]}"
+}
+
+# Puts the translator on an internal network with no route out, and starts
+# a proxy on both that network and the default bridge. The proxy reaches only
+# the Gemini API, so pdf2zh cannot send the PDF or the key anywhere else.
+start_egress_proxy() {
+  trap stop_egress_proxy EXIT
+  docker network create --internal "${INTERNAL_NETWORK}" >/dev/null
+  docker run -d --rm \
+    --name "${EGRESS_PROXY_NAME}" \
+    --network bridge \
+    --read-only \
+    --cap-drop ALL \
+    --security-opt no-new-privileges \
+    --memory 128m --cpus 0.5 \
+    --entrypoint python \
+    "${IMAGE_TAG}" -I /app/egress_proxy.py \
+    --port "${EGRESS_PROXY_PORT}" --allow "${GEMINI_API_TARGET}" >/dev/null
+  docker network connect "${INTERNAL_NETWORK}" "${EGRESS_PROXY_NAME}"
+  wait_for_egress_proxy
+}
+
+wait_for_egress_proxy() {
+  local attempt
+  for attempt in $(seq 1 50); do
+    if docker logs "${EGRESS_PROXY_NAME}" 2>&1 | grep -q "listening"; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  die "egress proxy did not start after ${attempt} checks:
+$(docker logs "${EGRESS_PROXY_NAME}" 2>&1)"
+}
+
+stop_egress_proxy() {
+  docker rm -f "${EGRESS_PROXY_NAME}" >/dev/null 2>&1 || true
+  docker network rm "${INTERNAL_NETWORK}" >/dev/null 2>&1 || true
 }
 
 # Renames pdf2zh-next's <stem>[.no_watermark].<lang>.<kind>.pdf outputs to
@@ -214,6 +258,7 @@ main() {
   ensure_key_file_safe
   ensure_input_pdf
   ensure_output_dir
+  start_egress_proxy
   run_container
   rename_outputs
 }

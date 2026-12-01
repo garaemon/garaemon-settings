@@ -109,7 +109,10 @@ Each `run.sh` invocation starts a container with:
 - Gemini API key mounted read-only at `/secrets/gemini.key`
 - Input PDF mounted read-only at `/input/<basename>.pdf`
 - Output directory mounted read-write at `/output`
-- `--network bridge` (outbound only; required to reach the Gemini API)
+- An internal Docker network with no route out. A companion proxy container
+  tunnels HTTPS to `generativelanguage.googleapis.com:443` only and refuses
+  every other host, so the PDF and the key cannot reach anywhere but Gemini.
+  External DNS lookups fail too.
 - Layout model, fonts, and cmaps baked into the image at build time, each
   verified against a hash shipped in babeldoc, so a run downloads nothing
 - Gemini forced as the translation engine; the API key reaches pdf2zh through
@@ -119,6 +122,7 @@ Each `run.sh` invocation starts a container with:
 launching:
 
 - Refuses to run if the Docker image is missing and prints the build command.
+- Removes the proxy container and the internal network on exit.
 - Rejects the key file if it is a symlink or not a regular file.
 - Requires mode `600` or `400` on the key file.
 - Fails fast if the input PDF does not exist or is not a regular file.
