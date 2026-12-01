@@ -379,6 +379,7 @@ merely being concatenated."
              (and (string-match-p "reactors *{ *totalCount *}" query)
                   (not (string-match-p "reactions *{" query))))
            (list my-forge-ediff-review--conversation-query
+                 my-forge-ediff-review--reviews-query
                  my-forge-ediff-review--threads-query))))
 
 ;;;; Annotated-line navigation
