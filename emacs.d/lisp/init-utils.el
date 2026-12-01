@@ -139,9 +139,13 @@ unless you specify the optional argument: FORCE-REVERTING to true."
 
 ;;; Profiler utilities
 
+;; Provides `my-profiler-export-copy-report'.
+(require 'my-profiler-export)
+
 (defun profiler-auto-start-and-report (duration-seconds)
   "Starts the Emacs profiler and automatically stops it after a specified duration,
-then generates a report. Prompts the user for the duration in seconds."
+then generates a report and copies it, expanded, to the kill ring.
+Prompts the user for the duration in seconds."
   (interactive "nNumber of seconds to profile: ")
   (unless (> duration-seconds 0)
     (user-error "Duration must be a positive number."))
@@ -157,6 +161,7 @@ then generates a report. Prompts the user for the duration in seconds."
      (message "Stopping profiler and generating report...")
      (profiler-stop)
      (profiler-report)
+     (my-profiler-export-copy-report)
      (message "Profiling complete."))
    )
   (message "Profiler is running. It will stop and report automatically in %s seconds." duration-seconds))
@@ -170,12 +175,16 @@ then generates a report. Prompts the user for the duration in seconds."
           (left . 1.0)
           ;; The screen size should use the right half.
           (width . 0.5)
-          ;; We use a value slightly smaller than 1.0. This is because even if `top`
-          ;; is set to 0.0 in MacOS, the window is displayed slightly lower, and as a result,
-          ;; if `height` is set to 1.0, the bottom of the window becomes invisible.
-          (height . 0.9)
+          (height . 1.0)
           ))
   )
+
+;;; Keybinding usage statistics
+
+;; Count every command and the keys that ran it. `scripts/keybind_stats.py'
+;; turns the log into a report of forgotten and unused bindings.
+(require 'my-keybind-stats)
+(my-keybind-stats-mode 1)
 
 (provide 'init-utils)
 ;;; init-utils.el ends here

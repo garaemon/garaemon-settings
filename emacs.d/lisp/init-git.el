@@ -6,11 +6,13 @@
 
 ;;; Code:
 
+(require 'my-ollama)
+
 (use-package magit :ensure t
   ;; (magit-refresh-status-buffer nil)
-  :bind (("\C-cl" . 'magit-status)
-         ("\C-cL" . 'my-magit-status-side-window)
-         ("\C-cm" . 'magit-dispatch))
+  :bind (("\C-cl" . magit-status)
+         ("\C-cL" . my-magit-status-side-window)
+         ("\C-cm" . magit-dispatch))
   :custom
   ;; When we visit a file from magit diff view, open the files on the disk rather than the read-only
   ;; buffers.
@@ -57,6 +59,8 @@
 
   ;; Apply hook removal when magit status is opened
   (add-hook 'magit-status-mode-hook 'my-remove-magit-hooks-for-tramp)
+  ;; Add worktrees
+  (add-hook 'magit-status-sections-hook #'magit-insert-worktrees t)
   ;; Rewrite magit-branch-read-args to automatically insert YYYY.MM.DD- as prefix
   ;; of new branch names.
   (defun magit-branch-read-args (prompt &optional default-start)
@@ -153,11 +157,8 @@ commit buffer being set up."
 (use-package gptel-magit
   :ensure t
   :custom
-  (gptel-magit-model 'gemma3:4b)
-  (gptel-magit-backend (gptel-make-ollama "Ollama (gemmma3:4b)"
-                         :host "localhost:11434"
-                         :stream t
-                         :models '(gemma3:4b)))
+  (gptel-magit-model (intern my-ollama-chat-model))
+  (gptel-magit-backend (my-ollama-make-gptel-backend))
   (gptel-magit-commit-prompt
    "You are a programmer. Based on the Git diff provided below, generate a concise and clear English commit message.
 You reply the commit message only.
@@ -220,19 +221,22 @@ Only truncate the title line to `git-commit-summary-max-length'."
 Invokes CALLBACK with the generated message when done."
     (let ((diff (magit-git-output "diff" "--cached")))
       (gptel-magit--request diff
-                            :system gptel-magit-commit-prompt
-                            :context nil
-                            :callback (lambda (response info)
-                                        (if (not (stringp response))
-                                            (let ((status (plist-get info :status)))
-                                              (message "gptel-magit: Failed to generate commit message. \
+        :system gptel-magit-commit-prompt
+        :context nil
+        :callback (lambda (response info)
+                    (if (not (stringp response))
+                        (let ((status (plist-get info :status)))
+                          (message "gptel-magit: Failed to generate commit message. \
 Is Ollama running? (ollama serve) Status: %s" status))
-                                          (let ((msg (gptel-magit--format-commit-message response)))
-                                            (funcall callback msg)))))))
+                      (let ((msg (gptel-magit--format-commit-message response)))
+                        (funcall callback msg)))))))
   :hook (magit-mode . gptel-magit-install))
 
 (use-package forge
   :after magit
+  ;; forge stores topics through emacsql, which needs the built-in SQLite.
+  ;; Without it, loading forge breaks magit-status as well.
+  :if (sqlite-available-p)
   ;; Demand-load forge as soon as magit loads.  The auto forge-pull hook below
   ;; lives in this :config block, so forge must be loaded for the hook to be
   ;; registered before the first magit-status buffer is created.  With plain
@@ -467,6 +471,12 @@ Changes AFTER the selected commit are shown in the fringe (exclusive)."
 ;;     For a side-by-side view of a single hunk, split the window
 ;;     horizontally (`C-x 3`) and visit the file with `magit-diff-visit-file`
 ;;     in the other window; comments stay in the code-review buffer.
+
+;; `:vc' does not install dependencies, so declare the ones code-review
+;; requires that nothing else pulls in.
+(use-package a)
+(use-package uuidgen)
+(use-package deferred)
 (use-package code-review
   :vc (:url "https://github.com/doomelpa/code-review.git" :rev :newest)
   :after forge
@@ -506,8 +516,9 @@ Changes AFTER the selected commit are shown in the fringe (exclusive)."
          (eshell-mode . with-editor-export-editor)
          (vterm-mode . with-editor-export-editor)))
 
+;; `C-c b' now switches vterm buffers, so this moved to `C-c B'.
 (use-package browse-at-remote :ensure t
-  :bind (("C-c b" . 'echo-url-at-remote))
+  :bind (("C-c B" . echo-url-at-remote))
   :config
   (defun echo-url-at-remote ()
     (interactive)
