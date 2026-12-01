@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Wrapper that runs the pdf2zh CLI inside a hardened Docker container.
+# Wrapper that runs the pdf2zh-next CLI inside a hardened Docker container.
 # Mounts the input PDF and Gemini API key read-only and the output dir
 # read-write, then passes all translation-related args through to pdf2zh.
 
@@ -26,7 +26,7 @@ Usage: run.sh <input.pdf> [--output DIR] [--source-lang LANG]
                           [--target-lang LANG] [--model MODEL]
                           [--pages RANGE] [-- <extra pdf2zh args>]
 
-Translate a PDF with pdf2zh (PDFMathTranslate) using Gemini. Outputs
+Translate a PDF with pdf2zh-next (PDFMathTranslate-next) using Gemini. Outputs
 <basename>-mono.pdf and <basename>-dual.pdf under the output directory.
 EOF
 }
@@ -164,12 +164,14 @@ run_container() {
 
   local pdf2zh_args=(
     "/input/${basename}"
-    -s "gemini:${MODEL}"
-    -li "${SOURCE_LANG}"
-    -lo "${TARGET_LANG}"
+    --lang-in "${SOURCE_LANG}"
+    --lang-out "${TARGET_LANG}"
+    --output /output
+    --watermark-output-mode no_watermark
+    --gemini-model "${MODEL}"
   )
   if [[ -n "${PAGES}" ]]; then
-    pdf2zh_args+=(-p "${PAGES}")
+    pdf2zh_args+=(--pages "${PAGES}")
   fi
   if (( ${#EXTRA_ARGS[@]} > 0 )); then
     pdf2zh_args+=("${EXTRA_ARGS[@]}")
@@ -188,6 +190,24 @@ run_container() {
     "${IMAGE_TAG}" "${pdf2zh_args[@]}"
 }
 
+# Renames pdf2zh-next's <stem>[.no_watermark].<lang>.<kind>.pdf outputs to
+# <stem>-<kind>.pdf, the names that callers such as add-paper-from-url rely on.
+rename_outputs() {
+  local stem
+  stem=$(basename "${INPUT_PDF}")
+  stem="${stem%.*}"
+  local kind
+  local produced
+  for kind in mono dual; do
+    for produced in \
+        "${OUTPUT_DIR}/${stem}.no_watermark.${TARGET_LANG}.${kind}.pdf" \
+        "${OUTPUT_DIR}/${stem}.${TARGET_LANG}.${kind}.pdf"; do
+      [[ -f "${produced}" ]] || continue
+      mv -f "${produced}" "${OUTPUT_DIR}/${stem}-${kind}.pdf"
+    done
+  done
+}
+
 main() {
   parse_args "$@"
   ensure_image_exists
@@ -195,6 +215,7 @@ main() {
   ensure_input_pdf
   ensure_output_dir
   run_container
+  rename_outputs
 }
 
 main "$@"
