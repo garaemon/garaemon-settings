@@ -9,6 +9,14 @@
 ;; Disable package.el in favor of manual control
 (setq package-enable-at-startup nil)
 
+;; Work around older GCC/libgccjit versions incorrectly inferring the macOS
+;; deployment target from the Darwin kernel version. Use the actual macOS
+;; version instead, while preserving any explicitly configured target.
+(when (and (eq system-type 'darwin)
+           (not (getenv "MACOSX_DEPLOYMENT_TARGET")))
+  (setenv "MACOSX_DEPLOYMENT_TARGET"
+          (car (process-lines "/usr/bin/sw_vers" "-productVersion"))))
+
 ;; Prefer the newer of .el / .elc when loading, so a forgotten stale .elc
 ;; never overrides edits to the source. The default `nil' silently uses the
 ;; older byte-compiled file (only warning), which has bitten us before.
@@ -36,5 +44,12 @@
 (when (fboundp 'tool-bar-mode) (tool-bar-mode -1))
 (when (fboundp 'scroll-bar-mode) (scroll-bar-mode -1))
 (when (fboundp 'menu-bar-mode) (menu-bar-mode -1))
+
+;; Load the untracked per-machine early-custom.el last, so its settings win
+;; over the defaults above and take effect before init.el and package.el run.
+(let ((early-custom-file (expand-file-name "early-custom.el"
+                                           user-emacs-directory)))
+  (when (file-exists-p early-custom-file)
+    (load early-custom-file nil t)))
 
 ;;; early-init.el ends here

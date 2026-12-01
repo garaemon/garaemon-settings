@@ -178,132 +178,33 @@ If the file is new, it will be populated with a default template."
         (insert (format "#+TITLE: %s\n" title))
         (insert "#+FILETAGS:\n"))))
 
-  ;; Set up for auto commit and pull
-  (defvar my-org-git-pull-done-sessions nil
-    "An alist of (repo-root . date) pairs tracking when git pull was last executed.
-Date format is YYYY-MM-DD.")
+  ;; Fetch the Org repository when a file in it is opened, and commit and
+  ;; push it once Emacs sits idle after a save.  lisp/my-org-git-sync.el is a
+  ;; local file rather than part of this `use-package' body so that
+  ;; tests/my-org-git-sync-test.el can exercise the merge and commit decisions.
+  (require 'my-org-git-sync)
+  (add-hook 'find-file-hook #'my-org-git-sync-fetch-on-find-file)
+  (add-hook 'after-save-hook #'my-org-git-sync-schedule-auto-commit)
 
-  (defun my-org-get-git-root ()
-    "Returns the root directory of the Git repository for the current buffer's file.
-     Returns nil if not found or if it's not a file buffer."
-    (when (buffer-file-name)
-      ;; Prefer vc-git-root (available in Emacs 29+)
-      (if (fboundp 'vc-git-root)
-          (vc-git-root (buffer-file-name))
-        ;; Use locate-dominating-file as a fallback
-        (locate-dominating-file (buffer-file-name) ".git"))))
-
-  (defun my-org-git-pull-interactive (repo-root)
-    "Asks the user whether to run git pull in the specified repository."
-    ;; Confirm with user (yes-or-no-p)
-    (when (yes-or-no-p (format "Run git pull in Org repository (%s)? " repo-root))
-      (message "Org-Git-Sync: Executing git pull in %s..." repo-root)
-      (let ((default-directory repo-root))
-        (condition-case e
-            (shell-command "git pull")
-          (error (message "Org-Git-Sync: git pull failed: %s" e)))
-        (message "Org-Git-Sync: git pull complete."))
-
-      ;; Record today's date for this repository
-      (let ((today (format-time-string "%Y-%m-%d"))
-            (existing (assoc repo-root my-org-git-pull-done-sessions)))
-        (if existing
-            (setcdr existing today)
-          (add-to-list 'my-org-git-pull-done-sessions (cons repo-root today))))))
-
-  (defun my-org-check-for-initial-pull ()
-    "Attempts git pull when opening a Git-managed Org file if not done today."
-    ;; Is this an org-mode buffer?
-    (when (and (eq major-mode 'org-mode)
-               buffer-file-name
-               (boundp 'org-directory)
-               org-directory
-               (string-prefix-p (expand-file-name org-directory)
-                                (expand-file-name buffer-file-name)))
-      ;; Get the Git repository root
-      (let ((git-root (my-org-get-git-root)))
-        (when git-root
-          ;; Check if pull has already been run for this repo today
-          (let ((last-pull-date (cdr (assoc git-root my-org-git-pull-done-sessions)))
-                (today (format-time-string "%Y-%m-%d")))
-            (unless (string= last-pull-date today)
-              (my-org-git-pull-interactive git-root)))))))
-
-  (add-hook 'find-file-hook 'my-org-check-for-initial-pull nil nil)
-
-  ;; Auto commit and push for org files
-  (defvar my-org-auto-commit-timer nil
-    "Timer for auto commit and push of org files.")
-
-  (defvar my-org-auto-commit-idle-delay 300
-    "Idle time in seconds before auto committing org changes.")
-
-  (defun my-org-git-commit-and-push ()
-    "Commit and push changes in the org directory."
-    (when (and (boundp 'org-directory) org-directory)
-      (let ((default-directory (expand-file-name org-directory)))
-        (when (file-exists-p (concat default-directory ".git"))
-          (message "Org-Git-Sync: Auto-committing changes...")
-          ;; Check if there are any changes
-          (let ((status-output (shell-command-to-string "git status --porcelain")))
-            (if (string-empty-p (string-trim status-output))
-                (message "Org-Git-Sync: No changes to commit.")
-              ;; Add all org files
-              (let ((add-result (shell-command "git add . 2>&1")))
-                (unless (eq add-result 0)
-                  (message "Org-Git-Sync: git add failed"))
-                ;; Commit with timestamp
-                (let* ((commit-msg (format-time-string "Auto-commit org changes at %Y-%m-%d %H:%M:%S"))
-                       (commit-result (shell-command (format "git commit -m \"%s\" 2>&1" commit-msg))))
-                  (if (eq commit-result 0)
-                      (progn
-                        ;; Push
-                        (let ((push-result (shell-command "git push 2>&1")))
-                          (if (eq push-result 0)
-                              (message "Org-Git-Sync: Auto-commit and push complete.")
-                            (message "Org-Git-Sync: git push failed"))))
-                    (message "Org-Git-Sync: git commit failed"))))))))))
-
-  (defun my-org-schedule-auto-commit ()
-    "Schedule an auto-commit after idle delay."
-    (when (and (eq major-mode 'org-mode)
-               buffer-file-name
-               (boundp 'org-directory)
-               org-directory
-               (string-prefix-p (expand-file-name org-directory)
-                                (expand-file-name buffer-file-name)))
-      ;; Cancel existing timer if any
-      (when my-org-auto-commit-timer
-        (cancel-timer my-org-auto-commit-timer))
-      ;; Schedule new timer
-      (setq my-org-auto-commit-timer
-            (run-with-idle-timer my-org-auto-commit-idle-delay
-                                 nil
-                                 'my-org-git-commit-and-push))))
-
-  (add-hook 'after-save-hook 'my-org-schedule-auto-commit)
-
-  ;; Use proportional font for the headings in org-mode.
+  ;; Keep the headings in the default monospace font so that Japanese text
+  ;; aligns with the body.  Inheriting `modus-themes-heading-N' keeps the
+  ;; color, weight, and height that `ef-themes-headings' gives each level.
   (let ((default-font (face-attribute 'default :family)))
-    (custom-set-faces `(org-level-1 ((t (:family ,default-font :inherit default)))))
-    (custom-set-faces `(org-level-2 ((t (:family ,default-font :inherit default)))))
-    (custom-set-faces `(org-level-3 ((t (:family ,default-font :inherit default)))))
-    (custom-set-faces `(org-level-4 ((t (:family ,default-font :inherit default)))))
-    (custom-set-faces `(org-level-5 ((t (:family ,default-font :inherit default)))))
-    (custom-set-faces `(org-level-6 ((t (:family ,default-font :inherit default)))))
-    (custom-set-faces `(org-level-7 ((t (:family ,default-font :inherit default)))))
-    (custom-set-faces `(org-level-8 ((t (:family ,default-font :inherit default)))))
-    (custom-set-faces `(org-document-title ((t (:family ,default-font :height 1.0 :weight bold :inherit default)))))
-    )
+    (dolist (level (number-sequence 1 8))
+      (custom-set-faces
+       `(,(intern (format "org-level-%d" level))
+         ((t (:family ,default-font
+              :inherit ,(intern (format "modus-themes-heading-%d" level))))))))
+    (custom-set-faces `(org-document-title ((t (:family ,default-font :height 1.0 :weight bold :inherit default))))))
 
-  :bind (("C-c c" . 'org-capture)
-         ("C-M-c" . 'org/note-right-now)
-         ("C-c /" . 'consult-org-agenda)
-         ("C-c s" . 'org-store-link)
+  :bind (("C-c c" . org-capture)
+         ("C-M-c" . org/note-right-now)
+         ("C-c /" . consult-org-agenda)
+         ("C-c s" . org-store-link)
          :map org-mode-map
-         ("M-e" . 'my-org-mode-wrap-inline-code)
-         ("C-c /" . 'consult-org-agenda)
-         ("C-c s" . 'org-store-link))
+         ("M-e" . my-org-mode-wrap-inline-code)
+         ("C-c /" . consult-org-agenda)
+         ("C-c s" . org-store-link))
   :hook ((org-mode . (lambda ()
                        ;; Enable only under org-directory
                        (when (and buffer-file-name
@@ -402,10 +303,10 @@ fully configured, not stripped down."))
   (define-org-quick-command org-agenda-quick org-agenda)
   (define-org-quick-command org-set-tags-command-quick org-set-tags-command t)
 
-  :bind (("C-c a" . 'org-agenda-quick)
-         ("C-c C-q" . 'org-set-tags-command-quick)
+  :bind (("C-c a" . org-agenda-quick)
+         ("C-c C-q" . org-set-tags-command-quick)
          :map org-mode-map
-         ("C-c C-q" . 'org-set-tags-command-quick)
+         ("C-c C-q" . org-set-tags-command-quick)
          )
   )
 
@@ -426,7 +327,7 @@ fully configured, not stripped down."))
   :bind
   ;; In org capture mode, C-c C-c is used to finish a capture.
   ;; We need a different keymap.
-  ("C-c x" . 'org-execute-block-src-or-ai)
+  ("C-c x" . org-execute-block-src-or-ai)
   :custom
   ;; Use Geimini
   (org-ai-service 'google)
@@ -452,6 +353,9 @@ fully configured, not stripped down."))
 (use-package org-tempo :after org
   :ensure nil
   :custom
+  ;; The language-specific src templates spell out `:results output' because
+  ;; org-babel otherwise collects the last value, which drops whatever python
+  ;; or shell writes to stdout.
   (org-structure-template-alist
    '(("A" . "ai")
      ("a" . "ai")
@@ -460,15 +364,18 @@ fully configured, not stripped down."))
      ("c" . "center")
      ("C" . "comment")
      ("cpp" . "src c++")
-     ("py" . "src python")
-     ("el" . "src elisp")
+     ("py" . "src python :results output")
+     ("el" . "src elisp :results output")
      ("e" . "example")
      ("E" . "export")
      ("h" . "export html")
      ("l" . "export latex")
      ("q" . "quote")
+     ;; Leave this one bare. org-tempo places point right after
+     ;; `#+begin_src ' so the language can be typed, but only when the
+     ;; template name is exactly "src".
      ("s" . "src")
-     ("sh" . "src shell")
+     ("sh" . "src shell :results output")
      ("v" . "verse")
      ))
   ;; The keys of org-tempo-keywords-alist and org-structure-template-alist have to be unique.
@@ -491,12 +398,12 @@ fully configured, not stripped down."))
   (org-babel-do-load-languages 'org-babel-load-languages org-babel-load-languages)
 
   ;; Show freshly generated images after a src block runs so the user does not
-  ;; need to call `C-c C-x C-v' manually. The `refresh' arg replaces existing
-  ;; overlays so regenerated files (mermaid keeps the same path) actually show
-  ;; their new contents instead of the cached previous image.
+  ;; need to call `C-c C-x C-v' manually. `org-link-preview-refresh' replaces
+  ;; existing overlays so regenerated files (mermaid keeps the same path)
+  ;; actually show their new contents instead of the cached previous image.
   (defun my-refresh-org-inline-images-after-babel ()
     (when (derived-mode-p 'org-mode)
-      (org-display-inline-images nil t)))
+      (org-link-preview-refresh)))
   (add-hook 'org-babel-after-execute-hook
             #'my-refresh-org-inline-images-after-babel)
 
@@ -620,32 +527,65 @@ Skip when the cached SVG is already newer than FILE."
               :override #'my-org-excalidraw-to-svg-thumbnail)
 
   ;; Auto-refresh thumbnails when Emacs regains focus, on the assumption that the
-  ;; `.excalidraw' source was just edited in the Chrome PWA. Combined with the
-  ;; mtime guard above this only pays the brute-CLI cost for files that actually
-  ;; changed. Limited to visible org buffers that contain at least one
-  ;; `excalidraw:' link so we don't cause flicker for unrelated org buffers.
-  (defun my-org-excalidraw-redisplay-on-focus ()
-    "Redisplay inline images in visible org buffers referencing excalidraw."
+  ;; drawing was just edited in the Excalidraw PWA or the draw.io app. Combined
+  ;; with the mtime guard above this only pays the brute-CLI cost for files that
+  ;; actually changed. Limited to visible org buffers that link at least one
+  ;; drawing so we don't cause flicker for unrelated org buffers.
+  (defun my-org-drawing-redisplay-on-focus ()
+    "Redisplay inline images in visible org buffers that link a drawing."
     (when (frame-focus-state)
       (dolist (window (window-list nil 'no-mini))
         (with-current-buffer (window-buffer window)
           (when (and (derived-mode-p 'org-mode)
-                     org-inline-image-overlays
+                     org-link-preview-overlays
                      (save-excursion
                        (goto-char (point-min))
-                       (re-search-forward "\\[\\[excalidraw:" nil t)))
-            (org-redisplay-inline-images))))))
+                       (re-search-forward
+                        "\\[\\[excalidraw:\\|\\.drawio\\.svg\\]" nil t)))
+            (org-link-preview-refresh))))))
 
   (add-function :after after-focus-change-function
-                #'my-org-excalidraw-redisplay-on-focus)
+                #'my-org-drawing-redisplay-on-focus)
+
+  ;; `C-c n e' names the drawing after the Org file, such as
+  ;; 2026-10-25-1.excalidraw for a daily note, instead of prompting for a path.
+  (require 'my-org-excalidraw-name)
+  (keymap-set org-mode-map "C-c n e" #'my-org-excalidraw-name-create-drawing)
   )
+
+;; draw.io drawings use the .drawio.svg format, an SVG that embeds the
+;; diagram, so Org shows them as plain inline images without an export step.
+;; Editing needs the draw.io desktop app: `drawio' on Linux, draw.io.app on
+;; macOS. The focus hook in the org-excalidraw block refreshes the images.
+(use-package my-org-drawio
+  :ensure nil
+  :after org
+  :demand t
+  :custom
+  (my-org-drawio-directory (concat org-directory "drawio/"))
+  :config
+  ;; Following a file: link to a drawing opens draw.io instead of an Emacs
+  ;; image buffer.
+  (add-to-list 'org-file-apps
+               '("\\.drawio\\.svg\\'" . my-org-drawio-open-file-app))
+  ;; Hand drawings to `create-image' as data without the "Text is not SVG"
+  ;; warning that draw.io appends for HTML labels and librsvg displays.
+  (advice-add 'create-image :filter-args #'my-org-drawio-image-args)
+  (keymap-set org-mode-map "C-c n D" #'my-org-drawio-create-drawing))
+
+(use-package my-org-github-link
+  :ensure nil
+  :hook (org-mode . my-org-github-link-mode))
+
+(use-package my-org-url-title
+  :ensure nil
+  :hook (org-mode . my-org-url-title-mode))
 
 (use-package org-roam
   :ensure t
   :custom
   (org-roam-db-update-method 'immediate)
   (org-roam-db-location "~/.emacs.d/org-roam.db")
-  (org-roam-directory (concat org-directory "org-roam/"))
   (org-roam-index-file (concat org-roam-directory "Index.org"))
   (org-roam-capture-templates
    '(("d" "default" plain "%?"
@@ -653,22 +593,29 @@ Skip when the cached SVG is already newer than FILE."
                          "#+title: ${title}\n#+date: %T\n#+filetags: \n")
       :unnarrowed t
       :jump-to-captured t)))
+  :init
+  ;; :bind defers org-roam until a roam command such as a daily capture runs,
+  ;; so agenda files added in :config stay missing until then.  A :custom
+  ;; value stays unbound until org-roam loads, so the directory is set here.
+  (setq org-roam-directory (concat org-directory "org-roam/"))
+  (with-eval-after-load 'org
+    (add-to-list 'org-agenda-files org-roam-directory)
+    ;; Org does not search agenda directories recursively.
+    (add-to-list 'org-agenda-files (concat org-roam-directory "daily/")))
   :config
   (if (not (file-exists-p org-roam-directory))
       (make-directory org-roam-directory t))
   (org-roam-db-autosync-mode)
-  (add-to-list 'org-agenda-files org-roam-directory)
   ;; Why do we need this? Without this require, (use-package org-roam-dailies) does not load the
   ;; configuration.
   (require 'org-roam-dailies)
   :bind
-  (("C-c n f" . 'org-roam-node-find)
-   ("C-c n i" . 'org-roam-node-insert))
+  (("C-c n f" . org-roam-node-find)
+   ("C-c n i" . org-roam-node-insert))
   )
 
 (use-package org-roam-dailies
   :ensure nil
-  :after org-roam
   :custom
   (org-roam-dailies-capture-templates
    ;; Insert timestamp automatically for org-agenda
@@ -676,8 +623,6 @@ Skip when the cached SVG is already newer than FILE."
       "* %T %?\n "
       :target (file+head "%<%Y-%m-%d>.org" "#+title: %<%Y-%m-%d>\n")
       :jump-to-captured t)))
-  :config
-  (add-to-list 'org-agenda-files (concat org-roam-directory "daily/"))
   :bind-keymap ("C-c n d" . org-roam-dailies-map)
   )
 
@@ -700,6 +645,50 @@ Skip when the cached SVG is already newer than FILE."
 
 (use-package outshine :ensure t
   :hook (outline-minor-mode . outshine-hook-function))
+
+;; Slide shows straight from an Org buffer: `M-x org-present' on the first
+;; heading, left and right arrows to move between top-level headings, and
+;; `C-c C-q' to quit.  The buffer styling lives in lisp/my-org-present.el so
+;; that tests/my-org-present-test.el can run it without this package.
+(use-package org-present :ensure t
+  :after org
+  :preface (require 'my-org-present)
+  :custom
+  ;; `org-present-big' applies this many `text-scale-increase' steps on top
+  ;; of the face remapping in my-org-present.el.  The default 5 fits only a
+  ;; handful of lines on a slide.
+  (org-present-text-scale 2)
+  :hook ((org-present-mode . my-org-present-start)
+         (org-present-mode-quit . my-org-present-quit))
+  :config
+  (add-hook 'org-present-after-navigate-functions #'my-org-present-after-navigate)
+  ;; The helpers that the org-present README recommends: bigger text, no
+  ;; cursor on the slide, and a read-only buffer so that a stray key during
+  ;; the show does not edit the deck.
+  (dolist (start-function '(org-present-big
+                            org-present-hide-cursor
+                            org-present-read-only))
+    (add-hook 'org-present-mode-hook start-function))
+  (dolist (quit-function '(org-present-small
+                           org-present-show-cursor
+                           org-present-read-write))
+    (add-hook 'org-present-mode-quit-hook quit-function)))
+
+;; Centers each slide in a column narrow enough to read from across a room.
+(use-package visual-fill-column :ensure t
+  :commands visual-fill-column-mode
+  :custom
+  (visual-fill-column-width 70)
+  (visual-fill-column-center-text t)
+  ;; Since Emacs 29 the package measures the window with `window-width' and
+  ;; its REMAP argument, which already reflects the `text-scale-mode' remap
+  ;; of `org-present-big'.  Version 2.7.1 then divides by the text scale a
+  ;; second time, so the scaled 70 columns no longer fit and the margins
+  ;; collapse to zero.  Emacs 28 has no REMAP argument and needs the option.
+  (visual-fill-column-adjust-for-text-scale (< emacs-major-version 29)))
+
+(use-package hide-mode-line :ensure t
+  :commands hide-mode-line-mode)
 
 (use-package calfw :ensure t :defer t)
 
