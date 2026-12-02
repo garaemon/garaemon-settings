@@ -293,7 +293,7 @@ than silencing the rule.
 ### When the fix is blocked upstream, use Dependabot instead of a CI job
 
 The rule above assumes bumping the package is possible. It sometimes is
-not: `pdf2zh` hard-pins `gradio<5.36`, which caps `pillow<12.0`, so the
+not: `pdf2zh-next` hard-pins `gradio<5.36`, which caps `pillow<12.0`, so the
 `pillow` fix release cannot be installed at all until upstream moves.
 
 For those cases, rely on **Dependabot alerts** (enabled repository-wide)
