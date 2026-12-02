@@ -1,6 +1,7 @@
-"""Tests for the pure helpers of scripts/lint.py."""
+"""Tests for scripts/lint.py that run without any linter installed."""
 
 import contextlib
+import dataclasses
 import io
 import subprocess
 import tempfile
@@ -87,6 +88,36 @@ class IsTemplatePathTest(unittest.TestCase):
 
     def test_should_not_match_name_ending_with_templates(self) -> None:
         self.assertFalse(lint.is_template_path("mytemplates/README.md"))
+
+
+@dataclasses.dataclass(frozen=True)
+class MainRun:
+    exit_status: int
+    lint_target_call_count: int
+
+
+class MainTest(unittest.TestCase):
+    def run_main_with_results(self, results: list[bool]) -> MainRun:
+        with (
+            mock.patch.object(lint, "run_lint_target", side_effect=results) as runner,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            exit_status = lint.main(["shell", "yaml"])
+        return MainRun(
+            exit_status=exit_status, lint_target_call_count=runner.call_count
+        )
+
+    def test_should_run_remaining_targets_after_a_failure(self) -> None:
+        main_run = self.run_main_with_results([False, True])
+        self.assertEqual(main_run.lint_target_call_count, 2)
+
+    def test_should_return_1_when_any_target_fails(self) -> None:
+        main_run = self.run_main_with_results([False, True])
+        self.assertEqual(main_run.exit_status, 1)
+
+    def test_should_return_0_when_every_target_passes(self) -> None:
+        main_run = self.run_main_with_results([True, True])
+        self.assertEqual(main_run.exit_status, 0)
 
 
 class LintWhitespaceTest(unittest.TestCase):
