@@ -66,15 +66,24 @@ def parse_targets(arguments: Sequence[str]) -> tuple[LintTarget, ...]:
 
     Exits with status 2 on an unknown target before any linter runs.
     """
+    known_names = [target.value for target in LintTarget]
     parser = argparse.ArgumentParser(description="Lint the repository.")
+    # Python 3.11 argparse rejects an empty list against choices with
+    # nargs="*", so the names are checked by hand instead.
+    # https://github.com/python/cpython/issues/53834
     parser.add_argument(
         "targets",
         nargs="*",
-        choices=[target.value for target in LintTarget],
         metavar="target",
-        help="one of: " + " ".join(target.value for target in LintTarget),
+        help="one of: " + " ".join(known_names),
     )
     target_names: list[str] = parser.parse_args(arguments).targets
+    unknown_names = [name for name in target_names if name not in known_names]
+    if unknown_names:
+        parser.error(
+            f"unknown lint target: {' '.join(unknown_names)}"
+            f" (known targets: {' '.join(known_names)})"
+        )
     if not target_names:
         return tuple(LintTarget)
     return tuple(LintTarget(name) for name in target_names)
