@@ -154,6 +154,19 @@ commit buffer being set up."
       '("L" "Generate with git-commit-llm" my-run-git-commit-llm)))
   )
 
+;; Side-by-side structural diffs from the `difft' binary.
+;; `difftastic-bindings-mode' adds "M-d" (diff) and "M-c" (show) to the
+;; `magit-diff' menu, and "M-RET" (show) to `magit-blame'.
+(use-package difftastic
+  :after magit
+  :custom
+  (difftastic-requested-window-width-function
+   #'my-difftastic-request-frame-width)
+  (difftastic-display-buffer-function #'my-difftastic-display-full-frame)
+  :config
+  (require 'my-difftastic)
+  (difftastic-bindings-mode))
+
 (use-package gptel-magit
   :ensure t
   :custom
