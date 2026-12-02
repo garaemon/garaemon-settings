@@ -1,7 +1,7 @@
 ---
 # One lint workflow for the whole monorepo. Jobs are split by language, not by
 # subdirectory, so every file gets the same checks wherever it lives. Each job
-# delegates to scripts/lint.sh, which developers run locally.
+# delegates to scripts/lint.py, which developers run locally.
 #
 # The workflow itself always starts, so a required "Lint" check never stays
 # pending. The changes job decides which language jobs have files to lint, and
@@ -36,7 +36,7 @@ jobs:
         id: filter
         with:
           # Every list names the linted files plus the linter's own config, so
-          # a rule change re-lints the whole tree. lint.sh and this workflow
+          # a rule change re-lints the whole tree. lint.py and this workflow
           # belong to every list because they define how each target runs.
           # Shell scripts without an extension (shebang files) live under
           # dotfiles/ and claude-skills/scripts/.
@@ -48,12 +48,12 @@ jobs:
               - '**/*.sh.tmpl'
               - 'dotfiles/**'
               - 'claude-skills/scripts/**'
-              - 'scripts/lint.sh'
+              - 'scripts/lint.py'
               - '.github/workflows/lint.yml'
             markdown:
               - '**/*.md'
               - '.markdownlint.yaml'
-              - 'scripts/lint.sh'
+              - 'scripts/lint.py'
               - '.github/workflows/lint.yml'
             javascript:
               - '**/*.js'
@@ -63,22 +63,22 @@ jobs:
               - 'eslint.config.mjs'
               - 'package.json'
               - 'package-lock.json'
-              - 'scripts/lint.sh'
+              - 'scripts/lint.py'
               - '.github/workflows/lint.yml'
             yaml:
               - '**/*.yml'
               - '**/*.yaml'
               - '.yamllint.yaml'
-              - 'scripts/lint.sh'
+              - 'scripts/lint.py'
               - '.github/workflows/lint.yml'
             python:
               - '**/*.py'
               - 'ruff.toml'
-              - 'scripts/lint.sh'
+              - 'scripts/lint.py'
               - '.github/workflows/lint.yml'
             ansible:
               - 'ansible/**'
-              - 'scripts/lint.sh'
+              - 'scripts/lint.py'
               - '.github/workflows/lint.yml'
 
   shell:
@@ -94,7 +94,7 @@ jobs:
           command -v shellcheck ||
           (sudo apt-get update && sudo apt-get install -y shellcheck)
       - name: Run ShellCheck
-        run: scripts/lint.sh shell
+        run: scripts/lint.py shell
 
   markdown:
     name: Markdown
@@ -107,7 +107,7 @@ jobs:
         with:
           node-version: '22'
       - name: Run markdownlint
-        run: scripts/lint.sh markdown
+        run: scripts/lint.py markdown
 
   javascript:
     name: JavaScript
@@ -122,7 +122,7 @@ jobs:
       - name: Install ESLint
         run: npm ci
       - name: Run ESLint
-        run: scripts/lint.sh javascript
+        run: scripts/lint.py javascript
 
   yaml:
     name: YAML
@@ -137,7 +137,7 @@ jobs:
       - name: Install yamllint
         run: pip install yamllint
       - name: Run yamllint
-        run: scripts/lint.sh yaml
+        run: scripts/lint.py yaml
 
   python:
     name: Python
@@ -152,7 +152,9 @@ jobs:
       - name: Install ruff
         run: pip install ruff
       - name: Run ruff
-        run: scripts/lint.sh python
+        run: scripts/lint.py python
+      - name: Test the lint script
+        run: python3 -m unittest discover -s scripts
 
   ansible:
     name: Ansible
@@ -174,7 +176,7 @@ jobs:
         if: ${{ env.ACT }}
         run: pip install --break-system-packages --ignore-installed ansible-lint
       - name: Run ansible-lint
-        run: scripts/lint.sh ansible
+        run: scripts/lint.py ansible
 
   whitespace:
     name: Trailing whitespace
@@ -182,4 +184,4 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Check for trailing whitespace
-        run: scripts/lint.sh whitespace
+        run: scripts/lint.py whitespace

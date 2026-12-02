@@ -141,7 +141,7 @@ wherever it lives in the monorepo. `.github/workflows/lint.yml` starts one job
 per language, and every job calls the same script:
 
 ```sh
-scripts/lint.sh
+scripts/lint.py
 ```
 
 A linter also holds a coding agent to the conventions in `CLAUDE.md`. An agent
