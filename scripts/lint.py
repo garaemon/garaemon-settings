@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
 """Repository-wide lint entry point.
 
 Linters are grouped by language, not by subdirectory, so a file gets the same
@@ -10,6 +14,7 @@ Usage: scripts/lint.py [target ...]  (default: all targets)
 """
 
 import argparse
+import dataclasses
 import enum
 import fnmatch
 import os
@@ -23,8 +28,29 @@ from typing import assert_never
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+
+@dataclasses.dataclass(frozen=True)
+class PythonTool:
+    """A linter published on PyPI whose console script shares the package name.
+
+    uvx_options go before the package, such as ("--python", "3.14") to pick
+    the interpreter.
+    """
+
+    package: str
+    version: str
+    uvx_options: tuple[str, ...] = ()
+
+
 # Pinned so a new upstream rule does not turn a green branch red on its own.
 MARKDOWNLINT_CLI2_VERSION = "0.23.2"
+RUFF = PythonTool(package="ruff", version="0.17.6")
+YAMLLINT = PythonTool(package="yamllint", version="1.38.0")
+# ansible-core supports Python up to 3.14, and ansible-lint fails on 3.15 with
+# "module 'dataclasses' has no attribute '_is_type'".
+ANSIBLE_LINT = PythonTool(
+    package="ansible-lint", version="26.11.1", uvx_options=("--python", "3.14")
+)
 
 # Skill templates hold placeholders such as __PROJECT_DESCRIPTION__ that
 # markdownlint reads as malformed prose, so every templates/ directory is
@@ -105,9 +131,9 @@ def run_lint_target(target: LintTarget) -> bool:
         case LintTarget.JAVASCRIPT:
             return lint_javascript()
         case LintTarget.YAML:
-            return run_tool_on_files(["yamllint"], ["*.yml", "*.yaml"])
+            return run_python_tool_on_files(YAMLLINT, [], ["*.yml", "*.yaml"])
         case LintTarget.PYTHON:
-            return run_tool_on_files(["ruff", "check"], ["*.py"])
+            return run_python_tool_on_files(RUFF, ["check"], ["*.py"])
         case LintTarget.ANSIBLE:
             return lint_ansible()
         case LintTarget.WHITESPACE:
@@ -156,9 +182,12 @@ def lint_javascript() -> bool:
 
 
 def lint_ansible() -> bool:
-    if not require_command("ansible-lint"):
+    if not require_command("uvx"):
         return False
-    return run_command(["ansible-lint"], working_directory=REPO_ROOT / "ansible")
+    return run_command(
+        build_uvx_command(ANSIBLE_LINT, []),
+        working_directory=REPO_ROOT / "ansible",
+    )
 
 
 def lint_whitespace() -> bool:
@@ -174,11 +203,27 @@ def lint_whitespace() -> bool:
     return False
 
 
-def run_tool_on_files(command: list[str], pathspecs: list[str]) -> bool:
-    """Run a linter on the tracked files that match the given pathspecs."""
-    if not require_command(command[0]):
+def run_python_tool_on_files(
+    tool: PythonTool, arguments: list[str], pathspecs: list[str]
+) -> bool:
+    """Run a PyPI linter on the tracked files that match the given pathspecs."""
+    if not require_command("uvx"):
         return False
-    return run_command([*command, *list_git_files(pathspecs)])
+    return run_command(
+        build_uvx_command(tool, [*arguments, *list_git_files(pathspecs)])
+    )
+
+
+def build_uvx_command(tool: PythonTool, arguments: list[str]) -> list[str]:
+    """Return a uvx command line that runs the pinned version of a PyPI tool."""
+    return [
+        "uvx",
+        *tool.uvx_options,
+        "--from",
+        f"{tool.package}=={tool.version}",
+        tool.package,
+        *arguments,
+    ]
 
 
 def is_shell_file(root: Path, relative_path: str) -> bool:

@@ -90,6 +90,31 @@ class IsTemplatePathTest(unittest.TestCase):
         self.assertFalse(lint.is_template_path("mytemplates/README.md"))
 
 
+class BuildUvxCommandTest(unittest.TestCase):
+    def test_should_pin_package_version(self) -> None:
+        tool = lint.PythonTool(package="ruff", version="1.2.3")
+        self.assertEqual(
+            lint.build_uvx_command(tool, ["check", "a.py"]),
+            ["uvx", "--from", "ruff==1.2.3", "ruff", "check", "a.py"],
+        )
+
+    def test_should_place_uvx_options_before_the_package(self) -> None:
+        tool = lint.PythonTool(
+            package="ansible-lint", version="1.0.0", uvx_options=("--python", "3.14")
+        )
+        self.assertEqual(
+            lint.build_uvx_command(tool, []),
+            [
+                "uvx",
+                "--python",
+                "3.14",
+                "--from",
+                "ansible-lint==1.0.0",
+                "ansible-lint",
+            ],
+        )
+
+
 @dataclasses.dataclass(frozen=True)
 class MainRun:
     exit_status: int

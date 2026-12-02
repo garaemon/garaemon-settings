@@ -154,11 +154,16 @@ root (`.markdownlint.yaml`, `eslint.config.mjs`, `.yamllint.yaml`, `ruff.toml`),
 except where one dialect needs its own: `dotfiles/.shellcheckrc` covers the zsh
 startup files, and `ansible/.ansible-lint` covers the playbooks.
 
-The script needs Python 3.11 or later.
+The script runs through [uv](https://docs.astral.sh/uv/), which supplies
+Python 3.11 or later. The linters arrive in three ways:
 
-Every target but `javascript` fetches its linter on demand. ESLint instead reads
-its plugins from this repository's `node_modules`, so install them once before
-the first run:
+- `uvx` fetches the pinned versions of ruff, yamllint, and ansible-lint.
+- `npx` fetches the pinned version of markdownlint-cli2, so the `markdown`
+  target needs Node.js.
+- ShellCheck must already be on the `PATH`.
+
+ESLint instead reads its plugins from this repository's `node_modules`, so
+install them once before the first run of the `javascript` target:
 
 ```sh
 npm ci
