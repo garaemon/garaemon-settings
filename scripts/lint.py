@@ -51,14 +51,20 @@ class LintTarget(enum.Enum):
     WHITESPACE = "whitespace"
 
 
-def main() -> int:
-    targets = parse_targets(sys.argv[1:])
-    all_passed = True
-    for target in targets:
-        print(f"==> {target.value}", flush=True)
-        if not run_lint_target(target):
-            all_passed = False
-    return 0 if all_passed else 1
+def main(arguments: Sequence[str]) -> int:
+    """Run every requested target, even after one fails, and return the status.
+
+    Returns 0 when every target passed and 1 otherwise.
+    """
+    targets = parse_targets(arguments)
+    # A list, not a generator, so all() does not stop at the first failure.
+    target_results = [run_announced_lint_target(target) for target in targets]
+    return 0 if all(target_results) else 1
+
+
+def run_announced_lint_target(target: LintTarget) -> bool:
+    print(f"==> {target.value}", flush=True)
+    return run_lint_target(target)
 
 
 def parse_targets(arguments: Sequence[str]) -> tuple[LintTarget, ...]:
@@ -111,7 +117,7 @@ def run_lint_target(target: LintTarget) -> bool:
 
 
 def lint_shell() -> bool:
-    if not has_command("shellcheck"):
+    if not require_command("shellcheck"):
         return False
     shell_files = sorted(
         path for path in list_git_files([]) if is_shell_file(REPO_ROOT, path)
@@ -120,7 +126,7 @@ def lint_shell() -> bool:
 
 
 def lint_markdown() -> bool:
-    if not has_command("npx"):
+    if not require_command("npx"):
         return False
     markdown_files = [
         path for path in list_git_files(["*.md"]) if not is_template_path(path)
@@ -150,7 +156,7 @@ def lint_javascript() -> bool:
 
 
 def lint_ansible() -> bool:
-    if not has_command("ansible-lint"):
+    if not require_command("ansible-lint"):
         return False
     return run_command(["ansible-lint"], working_directory=REPO_ROOT / "ansible")
 
@@ -170,7 +176,7 @@ def lint_whitespace() -> bool:
 
 def run_tool_on_files(command: list[str], pathspecs: list[str]) -> bool:
     """Run a linter on the tracked files that match the given pathspecs."""
-    if not has_command(command[0]):
+    if not require_command(command[0]):
         return False
     return run_command([*command, *list_git_files(pathspecs)])
 
@@ -205,7 +211,8 @@ def list_git_files(pathspecs: list[str]) -> list[str]:
     return [path for path in nul_separated_paths.decode().split("\0") if path]
 
 
-def has_command(command_name: str) -> bool:
+def require_command(command_name: str) -> bool:
+    """Return whether a command is on the PATH, reporting a miss on stderr."""
     if shutil.which(command_name) is None:
         print(f"error: {command_name} is not installed", file=sys.stderr)
         return False
@@ -217,4 +224,4 @@ def run_command(command: list[str], working_directory: Path = REPO_ROOT) -> bool
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

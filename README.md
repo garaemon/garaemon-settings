@@ -154,6 +154,8 @@ root (`.markdownlint.yaml`, `eslint.config.mjs`, `.yamllint.yaml`, `ruff.toml`),
 except where one dialect needs its own: `dotfiles/.shellcheckrc` covers the zsh
 startup files, and `ansible/.ansible-lint` covers the playbooks.
 
+The script needs Python 3.11 or later.
+
 Every target but `javascript` fetches its linter on demand. ESLint instead reads
 its plugins from this repository's `node_modules`, so install them once before
 the first run:
