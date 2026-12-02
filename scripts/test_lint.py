@@ -1,8 +1,12 @@
 """Tests for the pure helpers of scripts/lint.py."""
 
+import contextlib
+import io
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import lint
 from lint import LintTarget
@@ -83,6 +87,25 @@ class IsTemplatePathTest(unittest.TestCase):
 
     def test_should_not_match_name_ending_with_templates(self) -> None:
         self.assertFalse(lint.is_template_path("mytemplates/README.md"))
+
+
+class LintWhitespaceTest(unittest.TestCase):
+    def run_with_git_grep_status(self, returncode: int) -> bool:
+        completed = subprocess.CompletedProcess(args=[], returncode=returncode)
+        with (
+            mock.patch.object(lint.subprocess, "run", return_value=completed),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            return lint.lint_whitespace()
+
+    def test_should_pass_when_git_grep_finds_nothing(self) -> None:
+        self.assertTrue(self.run_with_git_grep_status(1))
+
+    def test_should_fail_when_git_grep_finds_trailing_whitespace(self) -> None:
+        self.assertFalse(self.run_with_git_grep_status(0))
+
+    def test_should_fail_when_git_grep_itself_fails(self) -> None:
+        self.assertFalse(self.run_with_git_grep_status(128))
 
 
 if __name__ == "__main__":

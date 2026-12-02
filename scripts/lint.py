@@ -12,6 +12,7 @@ Usage: scripts/lint.py [target ...]  (default: all targets)
 import argparse
 import enum
 import fnmatch
+import os
 import re
 import shutil
 import subprocess
@@ -129,14 +130,14 @@ def lint_javascript() -> bool:
     # ESLint loads eslint-plugin-html through Node's module lookup from
     # eslint.config.mjs, so the plugin has to sit in this repository's own
     # node_modules. npx would install the CLI alone, hence the npm ci.
-    eslint = REPO_ROOT / "node_modules" / ".bin" / "eslint"
-    if not eslint.is_file():
+    eslint_executable = REPO_ROOT / "node_modules" / ".bin" / "eslint"
+    if not os.access(eslint_executable, os.X_OK):
         print("error: ESLint is not installed; run npm ci", file=sys.stderr)
         return False
     javascript_files = list_git_files(["*.js", "*.mjs", "*.cjs", "*.html"])
     # eslint.config.mjs holds the only ignore list, so the scaffolds it skips
     # still reach ESLint here and would otherwise warn once per file.
-    return run_command([str(eslint), "--no-warn-ignored", *javascript_files])
+    return run_command([str(eslint_executable), "--no-warn-ignored", *javascript_files])
 
 
 def lint_ansible() -> bool:
@@ -186,13 +187,13 @@ def list_git_files(pathspecs: list[str]) -> list[str]:
 
     An empty pathspec list returns every tracked path.
     """
-    output = subprocess.run(
+    nul_separated_paths = subprocess.run(
         ["git", "ls-files", "-z", "--", *pathspecs],
         cwd=REPO_ROOT,
         check=True,
         capture_output=True,
     ).stdout
-    return [path for path in output.decode().split("\0") if path]
+    return [path for path in nul_separated_paths.decode().split("\0") if path]
 
 
 def has_command(command_name: str) -> bool:
