@@ -220,7 +220,7 @@ file on the right. The commit message, the file headings, and the hunk
 headings stay Magit's own, so `TAB`, `n`, and `p` work as before:
 
 - `RET` on a row visits the working tree file at the new line of the row.
-- `g` draws the rows again for the current window width.
+- A change of the window width draws the rows again once Emacs is idle.
 - `M-x my-magit-side-by-side-mode` turns the two columns off and on.
 
 Status, diff, and stash buffers keep the stacked diff, because staging and
