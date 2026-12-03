@@ -214,6 +214,18 @@ runs on the remote host.
 
 ## Side-by-Side Diffs
 
+`my-magit-side-by-side.el` draws the hunks of a revision buffer
+(`magit-show-commit`) in two columns: the old file on the left and the new
+file on the right. The commit message, the file headings, and the hunk
+headings stay Magit's own, so `TAB`, `n`, and `p` work as before:
+
+- `RET` on a row visits the working tree file at the new line of the row.
+- `g` draws the rows again for the current window width.
+- `M-x my-magit-side-by-side-mode` turns the two columns off and on.
+
+Status, diff, and stash buffers keep the stacked diff, because staging and
+discarding read the hunk text as a patch.
+
 [difftastic.el](https://github.com/pkryger/difftastic.el) shows a diff with
 the old file on the left and the new file on the right. Magit's own diff
 buffer stays stacked, because staging depends on that layout. The
