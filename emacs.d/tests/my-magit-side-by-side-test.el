@@ -7,6 +7,7 @@
 ;;    and new text on the same screen line.
 ;; 2. With the mode off, Magit keeps its stacked diff.
 ;; 3. RET on a row visits the new file at the line of the row.
+;; 4. A change of the window width redraws the rows, and only then.
 ;;
 ;; The tests are skipped when Magit is not installed.  Run with:
 ;;
@@ -17,6 +18,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'cl-lib)
 
 (defvar my-magit-side-by-side-test--available
   (and (require 'magit nil t)
@@ -92,6 +94,48 @@ The side-by-side mode is on when ENABLED is non-nil."
     (should (equal (list (file-name-nondirectory buffer-file-name)
                          (line-number-at-pos))
                    '("file.txt" 2)))))
+
+;;; Redrawing after the window width changes.
+
+(defmacro my-magit-side-by-side-test--counting-refreshes (&rest body)
+  "Run BODY and return how many times it refreshed a Magit buffer."
+  (declare (indent 0))
+  `(let ((refresh-count 0))
+     (cl-letf (((symbol-function 'magit-refresh-buffer)
+                (lambda (&rest _) (cl-incf refresh-count))))
+       ,@body)
+     refresh-count))
+
+(ert-deftest my-magit-side-by-side-should-watch-the-window-size-after-drawing ()
+  (skip-unless my-magit-side-by-side-test--available)
+  (my-magit-side-by-side-test--with-revision t
+    (should (memq #'my-magit-side-by-side--schedule-redraw
+                  (buffer-local-value 'window-size-change-functions
+                                      (current-buffer))))))
+
+(ert-deftest my-magit-side-by-side-should-redraw-for-a-new-width ()
+  (skip-unless my-magit-side-by-side-test--available)
+  (my-magit-side-by-side-test--with-revision t
+    (setq my-magit-side-by-side--drawn-width 1)
+    (should (= (my-magit-side-by-side-test--counting-refreshes
+                 (my-magit-side-by-side--redraw-if-resized (current-buffer)))
+               1))))
+
+(ert-deftest my-magit-side-by-side-should-not-redraw-for-the-same-width ()
+  (skip-unless my-magit-side-by-side-test--available)
+  (my-magit-side-by-side-test--with-revision t
+    (should (= (my-magit-side-by-side-test--counting-refreshes
+                 (my-magit-side-by-side--redraw-if-resized (current-buffer)))
+               0))))
+
+(ert-deftest my-magit-side-by-side-should-not-redraw-when-the-mode-is-off ()
+  (skip-unless my-magit-side-by-side-test--available)
+  (my-magit-side-by-side-test--with-revision t
+    (setq my-magit-side-by-side--drawn-width 1)
+    (should (= (my-magit-side-by-side-test--counting-refreshes
+                 (let ((my-magit-side-by-side-mode nil))
+                   (my-magit-side-by-side--redraw-if-resized (current-buffer))))
+               0))))
 
 (provide 'my-magit-side-by-side-test)
 ;;; my-magit-side-by-side-test.el ends here

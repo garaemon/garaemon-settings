@@ -12,8 +12,9 @@
 ;; lines with side-by-side rows.  Other buffers keep the stacked diff,
 ;; because staging and discarding read the hunk text as a patch.
 ;;
-;; The rows are drawn for the window width at refresh time.  Press `g'
-;; after resizing the window to draw them again.
+;; The rows are drawn for the window width at refresh time.  When that
+;; width changes, the buffer is refreshed once Emacs is idle again, so
+;; dragging a window border does not redraw on every step.
 
 ;;; Code:
 
@@ -33,6 +34,19 @@ A merge commit shows combined hunks (\"@@@\"), which keep the stacked diff.")
 Hunks of files under 10000 lines then share one divider column, so the
 divider does not jump from hunk to hunk.")
 
+(defconst my-magit-side-by-side--resize-idle-seconds 0.2
+  "Idle time, in seconds, after a resize before the rows are redrawn.")
+
+;; Declared here for the resize check, which runs before the mode's
+;; `define-minor-mode' form further down defines it.
+(defvar my-magit-side-by-side-mode)
+
+(defvar-local my-magit-side-by-side--drawn-width nil
+  "Window body width, in columns, that the rows of this buffer fit.")
+
+(defvar-local my-magit-side-by-side--redraw-timer nil
+  "Pending idle timer that redraws this buffer, or nil.")
+
 (defvar-keymap my-magit-side-by-side-hunk-section-map
   :doc "Keymap for a side-by-side hunk of a revision buffer."
   "<remap> <magit-visit-thing>" #'my-magit-side-by-side-visit-file)
@@ -46,11 +60,16 @@ divider does not jump from hunk to hunk.")
   "Section of a hunk drawn in two columns.
 The value is a list of the first old and the first new line number.")
 
+(defun my-magit-side-by-side--window-width ()
+  "Return the body width, in columns, of the window showing this buffer.
+Fall back to the selected window while the buffer is not shown yet."
+  (window-body-width (or (get-buffer-window (current-buffer))
+                         (selected-window))))
+
 (defun my-magit-side-by-side--text-width (number-width)
   "Return the text column width for line numbers of NUMBER-WIDTH digits."
-  (let* ((window (or (get-buffer-window (current-buffer)) (selected-window)))
-         ;; A text terminal wraps a line that reaches its last column.
-         (usable-width (1- (window-body-width window)))
+  (let* (;; A text terminal wraps a line that reaches its last column.
+         (usable-width (1- (my-magit-side-by-side--window-width)))
          (column-width (/ (- usable-width
                              (string-width my-magit-side-by-side-model-divider))
                           2)))
@@ -70,6 +89,10 @@ The body ends before the first line that no diff marker starts."
   (let* ((number-width (max my-magit-side-by-side--minimum-number-width
                             (my-magit-side-by-side-model-number-width rows)))
          (text-width (my-magit-side-by-side--text-width number-width)))
+    (setq my-magit-side-by-side--drawn-width
+          (my-magit-side-by-side--window-width))
+    (add-hook 'window-size-change-functions
+              #'my-magit-side-by-side--schedule-redraw nil t)
     (dolist (row rows)
       (insert (propertize (my-magit-side-by-side-model-format-row
                            row number-width text-width)
@@ -118,6 +141,29 @@ revision shown."
     (pop-to-buffer (find-file-noselect path))
     (goto-char (point-min))
     (forward-line (1- line))))
+
+(defun my-magit-side-by-side--redraw-if-resized (buffer)
+  "Refresh BUFFER when its window width differs from the width of its rows."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq my-magit-side-by-side--redraw-timer nil)
+      (when (and my-magit-side-by-side-mode
+                 (get-buffer-window buffer)
+                 (not (eql my-magit-side-by-side--drawn-width
+                           (my-magit-side-by-side--window-width))))
+        (magit-refresh-buffer)))))
+
+(defun my-magit-side-by-side--schedule-redraw (window)
+  "Redraw the buffer of WINDOW once Emacs is idle after a resize.
+Each call restarts the wait, so a border drag redraws only once."
+  (let ((buffer (window-buffer window)))
+    (with-current-buffer buffer
+      (when (timerp my-magit-side-by-side--redraw-timer)
+        (cancel-timer my-magit-side-by-side--redraw-timer))
+      (setq my-magit-side-by-side--redraw-timer
+            (run-with-idle-timer my-magit-side-by-side--resize-idle-seconds nil
+                                 #'my-magit-side-by-side--redraw-if-resized
+                                 buffer)))))
 
 (defun my-magit-side-by-side--refresh-revision-buffers ()
   "Redraw every live revision buffer."
