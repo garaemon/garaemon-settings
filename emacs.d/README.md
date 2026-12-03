@@ -226,24 +226,6 @@ headings stay Magit's own, so `TAB`, `n`, and `p` work as before:
 Status, diff, and stash buffers keep the stacked diff, because staging and
 discarding read the hunk text as a patch.
 
-[difftastic.el](https://github.com/pkryger/difftastic.el) shows a diff with
-the old file on the left and the new file on the right. Magit's own diff
-buffer stays stacked, because staging depends on that layout. The
-side-by-side view opens in a separate read-only buffer.
-
-The view needs the `difft` binary on `PATH`. mise installs the binary from
-the `difftastic` entry of `dotfiles/dot_config/mise/config.toml`.
-
-These keys open the view:
-
-- `d M-d` in a Magit buffer shows the diff that `d d` would show.
-- `d M-c` in a Magit buffer shows the commit at point.
-- `M-RET` in a `magit-blame` buffer shows the commit of the current chunk.
-
-`my-difftastic.el` makes the view fill the whole frame, so each side gets
-half of the frame width. The other windows of the frame are deleted, and `q`
-does not bring them back.
-
 ## Org Git Sync
 
 `my-org-git-sync.el` keeps the Org repository under `org-directory` in sync
