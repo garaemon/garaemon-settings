@@ -219,13 +219,8 @@ the old file on the left and the new file on the right. Magit's own diff
 buffer stays stacked, because staging depends on that layout. The
 side-by-side view opens in a separate read-only buffer.
 
-The view needs the `difft` binary on `PATH`:
-
-```sh
-cargo install --locked difftastic
-```
-
-`brew install difftastic` installs the same binary on macOS.
+The view needs the `difft` binary on `PATH`. mise installs the binary from
+the `difftastic` entry of `dotfiles/dot_config/mise/config.toml`.
 
 These keys open the view:
 
