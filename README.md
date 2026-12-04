@@ -141,7 +141,7 @@ wherever it lives in the monorepo. `.github/workflows/lint.yml` starts one job
 per language, and every job calls the same script:
 
 ```sh
-scripts/lint.sh
+scripts/lint.py
 ```
 
 A linter also holds a coding agent to the conventions in `CLAUDE.md`. An agent
@@ -153,6 +153,8 @@ Pass targets to narrow the run: `shell`, `markdown`, `javascript`, `yaml`,
 root (`.markdownlint.yaml`, `eslint.config.mjs`, `.yamllint.yaml`, `ruff.toml`),
 except where one dialect needs its own: `dotfiles/.shellcheckrc` covers the zsh
 startup files, and `ansible/.ansible-lint` covers the playbooks.
+
+The script needs Python 3.11 or later.
 
 Every target but `javascript` fetches its linter on demand. ESLint instead reads
 its plugins from this repository's `node_modules`, so install them once before

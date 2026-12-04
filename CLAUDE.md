@@ -25,6 +25,12 @@ README or CLAUDE.md for the details.
 
 ## Lint
 
-Run `./scripts/lint.sh` every time you change the code. Pass a target such as
-`./scripts/lint.sh shell` to run one language only. CI runs the same script,
+Run `./scripts/lint.py` every time you change the code. Pass a target such as
+`./scripts/lint.py shell` to run one language only. CI runs the same script,
 so a local run reports the same violations.
+
+When you change `scripts/lint.py`, also run its unit tests:
+
+```sh
+python3 -m unittest discover -s scripts
+```
