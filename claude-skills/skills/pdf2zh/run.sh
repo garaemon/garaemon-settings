@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Wrapper that runs the pdf2zh CLI inside a hardened Docker container.
+# Wrapper that runs the pdf2zh-next CLI inside a hardened Docker container.
 # Mounts the input PDF and Gemini API key read-only and the output dir
 # read-write, then passes all translation-related args through to pdf2zh.
 
@@ -14,6 +14,11 @@ readonly DEFAULT_OUTPUT_DIR="/tmp/pdf2zh"
 readonly DEFAULT_SOURCE_LANG="en"
 readonly DEFAULT_TARGET_LANG="ja"
 readonly DEFAULT_MODEL="${PDF2ZH_GEMINI_MODEL:-gemini-3.5-flash}"
+readonly GEMINI_API_TARGET="generativelanguage.googleapis.com:443"
+readonly EGRESS_PROXY_PORT=3128
+readonly RUN_ID="$$-${RANDOM}"
+readonly INTERNAL_NETWORK="pdf2zh-internal-${RUN_ID}"
+readonly EGRESS_PROXY_NAME="pdf2zh-egress-${RUN_ID}"
 
 die() {
   echo "run.sh: error: $*" >&2
@@ -26,7 +31,7 @@ Usage: run.sh <input.pdf> [--output DIR] [--source-lang LANG]
                           [--target-lang LANG] [--model MODEL]
                           [--pages RANGE] [-- <extra pdf2zh args>]
 
-Translate a PDF with pdf2zh (PDFMathTranslate) using Gemini. Outputs
+Translate a PDF with pdf2zh-next (PDFMathTranslate-next) using Gemini. Outputs
 <basename>-mono.pdf and <basename>-dual.pdf under the output directory.
 EOF
 }
@@ -164,19 +169,23 @@ run_container() {
 
   local pdf2zh_args=(
     "/input/${basename}"
-    -s "gemini:${MODEL}"
-    -li "${SOURCE_LANG}"
-    -lo "${TARGET_LANG}"
+    --lang-in "${SOURCE_LANG}"
+    --lang-out "${TARGET_LANG}"
+    --output /output
+    --watermark-output-mode no_watermark
+    --gemini-model "${MODEL}"
   )
   if [[ -n "${PAGES}" ]]; then
-    pdf2zh_args+=(-p "${PAGES}")
+    pdf2zh_args+=(--pages "${PAGES}")
   fi
   if (( ${#EXTRA_ARGS[@]} > 0 )); then
     pdf2zh_args+=("${EXTRA_ARGS[@]}")
   fi
 
   docker run --rm \
-    --network bridge \
+    --network "${INTERNAL_NETWORK}" \
+    -e "HTTPS_PROXY=http://${EGRESS_PROXY_NAME}:${EGRESS_PROXY_PORT}" \
+    -e "HTTP_PROXY=http://${EGRESS_PROXY_NAME}:${EGRESS_PROXY_PORT}" \
     --read-only --tmpfs /tmp \
     --cap-drop ALL \
     --security-opt no-new-privileges \
@@ -188,13 +197,70 @@ run_container() {
     "${IMAGE_TAG}" "${pdf2zh_args[@]}"
 }
 
+# Puts the translator on an internal network with no route out, and starts
+# a proxy on both that network and the default bridge. The proxy reaches only
+# the Gemini API, so pdf2zh cannot send the PDF or the key anywhere else.
+start_egress_proxy() {
+  trap stop_egress_proxy EXIT
+  docker network create --internal "${INTERNAL_NETWORK}" >/dev/null
+  docker run -d --rm \
+    --name "${EGRESS_PROXY_NAME}" \
+    --network bridge \
+    --read-only \
+    --cap-drop ALL \
+    --security-opt no-new-privileges \
+    --memory 128m --cpus 0.5 \
+    --entrypoint python \
+    "${IMAGE_TAG}" -I /app/egress_proxy.py \
+    --port "${EGRESS_PROXY_PORT}" --allow "${GEMINI_API_TARGET}" >/dev/null
+  docker network connect "${INTERNAL_NETWORK}" "${EGRESS_PROXY_NAME}"
+  wait_for_egress_proxy
+}
+
+wait_for_egress_proxy() {
+  local attempt
+  for attempt in $(seq 1 50); do
+    if docker logs "${EGRESS_PROXY_NAME}" 2>&1 | grep -q "listening"; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  die "egress proxy did not start after ${attempt} checks:
+$(docker logs "${EGRESS_PROXY_NAME}" 2>&1)"
+}
+
+stop_egress_proxy() {
+  docker rm -f "${EGRESS_PROXY_NAME}" >/dev/null 2>&1 || true
+  docker network rm "${INTERNAL_NETWORK}" >/dev/null 2>&1 || true
+}
+
+# Renames pdf2zh-next's <stem>[.no_watermark].<lang>.<kind>.pdf outputs to
+# <stem>-<kind>.pdf, the names that callers such as add-paper-from-url rely on.
+rename_outputs() {
+  local stem
+  stem=$(basename "${INPUT_PDF}")
+  stem="${stem%.*}"
+  local kind
+  local produced
+  for kind in mono dual; do
+    for produced in \
+        "${OUTPUT_DIR}/${stem}.no_watermark.${TARGET_LANG}.${kind}.pdf" \
+        "${OUTPUT_DIR}/${stem}.${TARGET_LANG}.${kind}.pdf"; do
+      [[ -f "${produced}" ]] || continue
+      mv -f "${produced}" "${OUTPUT_DIR}/${stem}-${kind}.pdf"
+    done
+  done
+}
+
 main() {
   parse_args "$@"
   ensure_image_exists
   ensure_key_file_safe
   ensure_input_pdf
   ensure_output_dir
+  start_egress_proxy
   run_container
+  rename_outputs
 }
 
 main "$@"
