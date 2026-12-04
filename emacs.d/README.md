@@ -212,6 +212,20 @@ A command string reads EOF from its standard input, so a confirmation prompt
 fails instead of hanging. In a remote dired buffer over TRAMP, the command
 runs on the remote host.
 
+## Side-by-Side Diffs
+
+`my-magit-side-by-side.el` draws the hunks of a revision buffer
+(`magit-show-commit`) in two columns: the old file on the left and the new
+file on the right. The commit message, the file headings, and the hunk
+headings stay Magit's own, so `TAB`, `n`, and `p` work as before:
+
+- `RET` on a row visits the working tree file at the new line of the row.
+- A change of the window width draws the rows again once Emacs is idle.
+- `M-x my-magit-side-by-side-mode` turns the two columns off and on.
+
+Status, diff, and stash buffers keep the stacked diff, because staging and
+discarding read the hunk text as a patch.
+
 ## Org Git Sync
 
 `my-org-git-sync.el` keeps the Org repository under `org-directory` in sync
