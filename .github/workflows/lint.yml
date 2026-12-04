@@ -88,6 +88,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       # ubuntu-latest ships ShellCheck; the act image does not.
       - name: Install ShellCheck
         run: >-
@@ -103,6 +104,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
@@ -116,6 +118,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
@@ -131,11 +134,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.x'
-      - name: Install yamllint
-        run: pip install yamllint
+      - uses: astral-sh/setup-uv@v7
       - name: Run yamllint
         run: scripts/lint.py yaml
 
@@ -146,15 +145,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.x'
-      - name: Install ruff
-        run: pip install ruff
+      - uses: astral-sh/setup-uv@v7
       - name: Run ruff
         run: scripts/lint.py python
+      # Test on the oldest Python that the lint script declares it supports.
       - name: Test the lint script
-        run: python3 -m unittest discover -s scripts
+        run: uv run --no-project --python 3.11 -m unittest discover -s scripts
 
   ansible:
     name: Ansible
@@ -163,18 +159,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      # ansible-core 2.21 supports Python up to 3.14, and ansible-lint fails
-      # on 3.15 with "module 'dataclasses' has no attribute '_is_type'".
-      - uses: actions/setup-python@v7
-        if: ${{ !env.ACT }}
-        with:
-          python-version: '3.14'
-      - name: Install ansible-lint (GitHub Actions)
-        if: ${{ !env.ACT }}
-        run: pip install ansible-lint
-      - name: Install ansible-lint (act)
-        if: ${{ env.ACT }}
-        run: pip install --break-system-packages --ignore-installed ansible-lint
+      - uses: astral-sh/setup-uv@v7
       - name: Run ansible-lint
         run: scripts/lint.py ansible
 
@@ -183,5 +168,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - name: Check for trailing whitespace
         run: scripts/lint.py whitespace

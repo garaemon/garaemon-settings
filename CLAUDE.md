@@ -32,5 +32,5 @@ so a local run reports the same violations.
 When you change `scripts/lint.py`, also run its unit tests:
 
 ```sh
-python3 -m unittest discover -s scripts
+uv run --no-project --python 3.11 -m unittest discover -s scripts
 ```
