@@ -20,6 +20,14 @@ class RunCommandTest(unittest.TestCase):
     def test_should_return_stdout_of_a_command_that_succeeds(self) -> None:
         self.assertEqual(run_command(["echo", "hello"]).strip(), "hello")
 
+    def test_should_keep_carriage_returns_when_asked_to_preserve_newlines(self) -> None:
+        output = run_command(["printf", "a\\rb\\r\\n"], preserve_newlines=True)
+
+        self.assertEqual(output, "a\rb\r\n")
+
+    def test_should_translate_newlines_by_default(self) -> None:
+        self.assertEqual(run_command(["printf", "a\\r\\n"]), "a\n")
+
     def test_should_return_empty_for_a_failing_command_when_check_is_false(self) -> None:
         self.assertEqual(run_command(["false"], check=False), "")
 
