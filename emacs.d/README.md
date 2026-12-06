@@ -444,6 +444,8 @@ one file:
   `minuet-request-timeout`.
 - `my-ollama-chat-model` (`gemma3:4b`) answers gptel and writes the commit
   messages that gptel-magit proposes.
+- `my-ollama-rewrite-model` (`gemma4:e2b`) proofreads and translates the
+  region. See below.
 
 `my-ollama-fim-suffix` replaces the suffix that minuet sends whenever the
 cursor sits at the end of a buffer. Ollama reads an empty suffix as a request
@@ -464,6 +466,21 @@ Emacs downloads the missing models itself. `my-ollama-ensure-models` runs from
 
 Run `M-x my-ollama-ensure-models` to repeat the check after changing a model
 name.
+
+`lisp/my-ollama-rewrite.el` rewrites the region with the same server. The
+prompts follow the AI commands of the
+[Something](https://github.com/garaemon/Something) app:
+
+- `C-c e` (`my-ollama-rewrite-proofread`) improves English text.
+- `C-c T` (`my-ollama-rewrite-translate`) translates into English when kana and
+  kanji outweigh the other letters, and into Japanese otherwise.
+
+The answer streams into the `*ollama-rewrite*` buffer below the source. In that
+buffer, `RET` replaces the region and keeps its surrounding whitespace, `w`
+copies the answer, `g` asks again, and `q` cancels. The commands always use
+Ollama, even when gptel chats with another backend. `my-ollama-rewrite-model`
+(`gemma4:e2b`) names the model. The request turns thinking off, because
+gemma4 otherwise reasons for seconds before the first word of the answer.
 
 ## Keybinding Stats
 

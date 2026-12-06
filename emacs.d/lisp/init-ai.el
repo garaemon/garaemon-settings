@@ -217,6 +217,11 @@ The source buffer is added as gptel context for full file awareness."
 
   )
 
+(use-package my-ollama-rewrite
+  :ensure nil
+  :bind (("C-c e" . my-ollama-rewrite-proofread)
+         ("C-c T" . my-ollama-rewrite-translate)))
+
 ;; agent-shell: chat with ACP-compatible coding agents (Claude, Gemini)
 ;; in a comint-based shell buffer. Talks to agents over the Agent Client
 ;; Protocol via acp.el, so each agent needs its own CLI on PATH. Install
