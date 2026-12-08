@@ -36,13 +36,8 @@ request."
   :type 'string
   :group 'my-ollama)
 
-(defcustom my-ollama-rewrite-model "gemma4:e2b"
-  "Model that proofreads and translates the region for `my-ollama-rewrite'."
-  :type 'string
-  :group 'my-ollama)
-
 (defcustom my-ollama-required-models
-  (list my-ollama-completion-model my-ollama-chat-model my-ollama-rewrite-model)
+  (list my-ollama-completion-model my-ollama-chat-model)
   "Models that `my-ollama-ensure-models' downloads when the server lacks them."
   :type '(repeat string)
   :group 'my-ollama)

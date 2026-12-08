@@ -25,6 +25,11 @@
 (declare-function gptel-request "gptel-request")
 (declare-function gptel-abort "gptel-request")
 
+(defcustom my-ollama-rewrite-model my-ollama-chat-model
+  "Ollama model that proofreads and translates the region."
+  :type 'string
+  :group 'my-ollama)
+
 (cl-defstruct (my-ollama-rewrite-command
                (:constructor my-ollama-rewrite-make-command))
   "A rewrite that the model applies to the region."

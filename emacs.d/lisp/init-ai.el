@@ -219,6 +219,13 @@ The source buffer is added as gptel context for full file awareness."
 
 (use-package my-ollama-rewrite
   :ensure nil
+  ;; Load at startup so that the startup hook above downloads the model.  The
+  ;; package needs only my-ollama, which is already loaded.
+  :demand t
+  :custom
+  (my-ollama-rewrite-model "gemma4:e2b")
+  :config
+  (add-to-list 'my-ollama-required-models my-ollama-rewrite-model t)
   :bind (("C-c e" . my-ollama-rewrite-proofread)
          ("C-c T" . my-ollama-rewrite-translate)))
 

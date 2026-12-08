@@ -444,8 +444,6 @@ one file:
   `minuet-request-timeout`.
 - `my-ollama-chat-model` (`gemma3:4b`) answers gptel and writes the commit
   messages that gptel-magit proposes.
-- `my-ollama-rewrite-model` (`gemma4:e2b`) proofreads and translates the
-  region. See below.
 
 `my-ollama-fim-suffix` replaces the suffix that minuet sends whenever the
 cursor sits at the end of a buffer. Ollama reads an empty suffix as a request
@@ -478,9 +476,10 @@ prompts follow the AI commands of the
 The answer streams into the `*ollama-rewrite*` buffer below the source. In that
 buffer, `RET` replaces the region and keeps its surrounding whitespace, `w`
 copies the answer, `g` asks again, and `q` cancels. The commands always use
-Ollama, even when gptel chats with another backend. `my-ollama-rewrite-model`
-(`gemma4:e2b`) names the model. The request turns thinking off, because
-gemma4 otherwise reasons for seconds before the first word of the answer.
+Ollama, even when gptel chats with another backend. `init-ai.el` sets
+`my-ollama-rewrite-model` to `gemma4:e2b` and adds the model to
+`my-ollama-required-models`. The request turns thinking off, because gemma4
+otherwise reasons for seconds before the first word of the answer.
 
 ## Keybinding Stats
 
