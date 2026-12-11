@@ -130,6 +130,12 @@ For each finding in this iteration's `review.json`:
 2. Apply the fix (edit code, add comments, add tests, rename, etc.).
 3. Add the finding to the "previously fixed items" list.
 
+Do not edit the pull request description for a Category 10 (PR Description)
+finding: the description lives on GitHub, and this loop never pushes. Keep the
+corrected wording the finding proposes, add the finding to the "previously
+fixed items" list so the next review does not raise it again, and list it at
+Completion as a change for the user to make.
+
 After all fixes:
 
 1. Run the project's checks (lint, typecheck, tests) to verify nothing is broken.
@@ -155,6 +161,7 @@ When the loop ends (either no findings or max iterations reached):
 2. Report the final result to the user:
    - Total number of iterations performed, and which model reviewed each one
    - Summary of all fixes applied across all iterations
+   - The pull request description corrections left for the user, if any
    - Whether the loop ended because the review was clean or because max iterations
      were reached
    - Where `REVIEW.html` is
