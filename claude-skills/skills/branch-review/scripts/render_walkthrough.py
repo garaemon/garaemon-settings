@@ -86,17 +86,25 @@ from __future__ import annotations
 import argparse
 import base64
 import json
-import re
 import sys
 import webbrowser
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from itertools import zip_longest
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from commands import run_command
+from diff_table import (
+    DiffLine,
+    LineDecoration,
+    TableHunk,
+    build_context_lines,
+    parse_unified_diff,
+    render_code_table,
+    render_hunked_table,
+    split_runs,
+)
 from render_review import (
     escape_html,
     find_repository_root,
@@ -131,31 +139,12 @@ IMAGE_TYPE_BY_SIGNATURE = {
     b"GIF89a": "image/gif",
 }
 
-HUNK_HEADER_PATTERN = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
-LINE_KIND_BY_PREFIX = {" ": "context", "+": "add", "-": "delete"}
-SIGN_BY_LINE_KIND = {"context": "", "add": "+", "delete": "-"}
 DELETED_STATUS = "D"
-CODE_TABLE_COLUMN_COUNT = 6
-SPLIT_TABLE_COLUMN_COUNT = 2
 SHORT_COMMIT_LENGTH = 7
 
 # The full diff opens with every file folded once it holds more files than
 # a reader can scan at once.
 COLLAPSE_FILE_THRESHOLD = 8
-
-@dataclass(frozen=True)
-class DiffLine:
-    """One line of a file as the range left it.
-
-    kind is "context", "add" or "delete". A deleted line has no new_line and an
-    added line has no old_line; line numbers start at 1.
-    """
-
-    kind: str
-    old_line: int | None
-    new_line: int | None
-    text: str
-
 
 @dataclass(frozen=True)
 class FileChange:
@@ -180,57 +169,6 @@ class RangeSnapshot:
     lines_by_path: Mapping[str, tuple[DiffLine, ...]]
     base_commit: str = ""
     head_commit: str = ""
-
-
-def split_git_lines(text: str) -> list[str]:
-    """Return the lines of text as git counts them: ended by "\n" and nothing else.
-
-    str.splitlines also breaks at form feeds, lone carriage returns and other
-    separators, which would number a file's lines differently from git. A
-    "\r" before the "\n" stays in the line.
-    """
-    lines = text.split("\n")
-    return lines[:-1] if lines[-1] == "" else lines
-
-
-def parse_unified_diff(diff_text: str) -> list[DiffLine]:
-    """Return the numbered lines of a one-file unified diff.
-
-    Everything before the first hunk header is dropped, as is the
-    "\\ No newline at end of file" marker.
-    """
-    lines: list[DiffLine] = []
-    old_line = 0
-    new_line = 0
-    is_inside_hunk = False
-    for raw_line in split_git_lines(diff_text):
-        header_match = HUNK_HEADER_PATTERN.match(raw_line)
-        if header_match:
-            old_line, new_line = int(header_match.group(1)), int(header_match.group(2))
-            is_inside_hunk = True
-            continue
-        kind = LINE_KIND_BY_PREFIX.get(raw_line[:1]) if is_inside_hunk else None
-        if kind is None:
-            continue
-        lines.append(
-            DiffLine(
-                kind=kind,
-                old_line=None if kind == "add" else old_line,
-                new_line=None if kind == "delete" else new_line,
-                text=raw_line[1:],
-            )
-        )
-        old_line += kind != "add"
-        new_line += kind != "delete"
-    return lines
-
-
-def build_context_lines(file_text: str) -> list[DiffLine]:
-    """Return the lines of a file the range did not change."""
-    return [
-        DiffLine(kind="context", old_line=number, new_line=number, text=text)
-        for number, text in enumerate(split_git_lines(file_text), start=1)
-    ]
 
 
 def count_new_lines(lines: Sequence[DiffLine]) -> int:
@@ -542,17 +480,6 @@ class FileCoverage:
 
 
 @dataclass(frozen=True)
-class SplitRow:
-    """One row of a side-by-side diff: indexes of the old-side and new-side lines.
-
-    A context line fills both sides with the same index; None leaves a side empty.
-    """
-
-    left: int | None
-    right: int | None
-
-
-@dataclass(frozen=True)
 class PageContext:
     """What every part of the page needs to color a point and find its figures.
 
@@ -769,24 +696,13 @@ def describe_explained_share(explained_count: int, changed_count: int) -> str:
     return "explained" if explained_count >= changed_count else "partly explained"
 
 
-def format_line_number(number: int | None) -> str:
-    """Return a line number for a gutter cell, blank on the side that lacks the line."""
-    return "" if number is None else str(number)
+def render_walkthrough_attributes(entry: AnnotatedLine, context: PageContext, has_notes: bool) -> str:
+    """Return the attributes that tie a code line to its steps, points and notes.
 
-
-def render_line_attributes(entry: AnnotatedLine, context: PageContext, has_notes: bool) -> str:
-    """Return the attributes that identify a code line and its steps, points and notes.
-
-    The page script reads data-old and data-new to find the line, and
-    data-steps, data-points and data-notes to decide what a hover shows. A
-    line with a note takes keyboard focus.
+    The page script reads data-steps, data-points and data-notes to decide
+    what a hover shows. A line with a note takes keyboard focus.
     """
-    line = entry.line
     attributes = ""
-    if line.old_line is not None:
-        attributes += f' data-old="{line.old_line}"'
-    if line.new_line is not None:
-        attributes += f' data-new="{line.new_line}"'
     if entry.step_numbers:
         attributes += f' data-steps="{" ".join(str(number) for number in entry.step_numbers)}"'
         attributes += f' data-points="{" ".join(order_points(entry.point_ids, context))}"'
@@ -795,170 +711,49 @@ def render_line_attributes(entry: AnnotatedLine, context: PageContext, has_notes
     return attributes
 
 
-def format_code_text(text: str) -> str:
-    """Return a code line for display, without the "\r" a CRLF file leaves on it."""
-    return text[:-1] if text.endswith("\r") else text
+def decorate_walkthrough_line(entry: AnnotatedLine, view: str, context: PageContext) -> LineDecoration:
+    """Return the colors, note mark and attributes of one line in one view.
 
-
-def render_code_row(entry: AnnotatedLine, context: PageContext) -> str:
-    """Return one code line as a row of the unified table."""
-    line = entry.line
-    row_class = f"line {line.kind} has-note" if entry.note_ids else f"line {line.kind}"
-    return (
-        f'<tr class="{row_class}"{render_line_attributes(entry, context, True)}>'
-        f'<td class="tones">{render_tone_marks(order_points(entry.point_ids, context), context)}</td>'
-        f'<td class="num">{format_line_number(line.old_line)}</td>'
-        f'<td class="num">{format_line_number(line.new_line)}</td>'
-        f'<td class="mark">{"?" if entry.note_ids else ""}</td>'
-        f'<td class="sign">{SIGN_BY_LINE_KIND[line.kind]}</td>'
-        f'<td class="code">{escape_html(format_code_text(line.text))}</td>'
-        "</tr>"
+    Notes name new-side line numbers, so the old side of a split row never
+    carries them, and a context line does not take keyboard focus twice.
+    """
+    has_notes = bool(entry.note_ids) and view != "old"
+    return LineDecoration(
+        attributes=render_walkthrough_attributes(entry, context, has_notes),
+        tones_html=render_tone_marks(order_points(entry.point_ids, context), context),
+        mark="?" if has_notes else "",
+        extra_class=" has-note" if has_notes else "",
     )
 
 
-def render_split_half(entry: AnnotatedLine | None, side: str, context: PageContext) -> str:
-    """Return one side of a split row; the new side carries a context line's notes.
-
-    Notes name new-side line numbers, so a line shown on the old side never
-    carries them and a context line does not take keyboard focus twice.
-    """
-    if entry is None:
-        return '<td class="half filler"></td>'
-    line = entry.line
-    has_notes = side == "new" and bool(entry.note_ids)
-    half_class = f"line half {side} {line.kind}" + (" has-note" if has_notes else "")
-    number = line.old_line if side == "old" else line.new_line
-    return (
-        f'<td class="{half_class}"{render_line_attributes(entry, context, has_notes)}>'
-        f'<span class="tones">{render_tone_marks(order_points(entry.point_ids, context), context)}</span>'
-        f'<span class="num">{format_line_number(number)}</span>'
-        f'<span class="mark">{"?" if has_notes else ""}</span>'
-        f'<span class="sign">{SIGN_BY_LINE_KIND[line.kind]}</span>'
-        f'<span class="code">{escape_html(format_code_text(line.text))}</span></td>'
-    )
-
-
-def render_split_row(row: SplitRow, annotated: Sequence[AnnotatedLine], context: PageContext) -> str:
-    """Return one aligned row of the side-by-side table."""
-    left = annotated[row.left] if row.left is not None else None
-    right = annotated[row.right] if row.right is not None else None
-    return f'<tr class="split-row">{render_split_half(left, "old", context)}{render_split_half(right, "new", context)}</tr>'
-
-
-def pair_split_rows(annotated: Sequence[AnnotatedLine], indexes: Sequence[int]) -> list[SplitRow]:
-    """Return the side-by-side rows of the given lines.
-
-    A run of deletions pairs row by row with the run of additions that
-    follows it; the shorter run leaves its side empty.
-    """
-    rows: list[SplitRow] = []
-    deletions: list[int] = []
-    additions: list[int] = []
-
-    def flush() -> None:
-        rows.extend(SplitRow(left=left, right=right) for left, right in zip_longest(deletions, additions))
-        deletions.clear()
-        additions.clear()
-
-    for index in indexes:
-        kind = annotated[index].line.kind
-        if kind == "delete":
-            if additions:
-                flush()
-            deletions.append(index)
-        elif kind == "add":
-            additions.append(index)
-        else:
-            flush()
-            rows.append(SplitRow(left=index, right=index))
-    flush()
-    return rows
-
-
-def split_runs(indexes: Sequence[int]) -> list[list[int]]:
-    """Return the indexes cut into runs of adjacent numbers."""
-    runs: list[list[int]] = []
-    for index in indexes:
-        if runs and runs[-1][-1] + 1 == index:
-            runs[-1].append(index)
-        else:
-            runs.append([index])
-    return runs
-
-
-def render_gap_row(column_count: int) -> str:
-    """Return the row that marks lines left out between two shown runs."""
-    return f'<tr class="gap"><td colspan="{column_count}"></td></tr>'
-
-
-def is_one_sided(rows: Sequence[SplitRow]) -> bool:
-    """Return whether every row leaves the same side empty, as in an added file."""
-    return all(row.left is None for row in rows) or all(row.right is None for row in rows)
-
-
-def render_both_tables(unified: str, split: str, is_block_one_sided: bool) -> str:
-    """Return the unified and the side-by-side table of one block; the page shows one.
-
-    A one-sided block keeps its unified table even in split view, because
-    half of the split table would stay empty.
-    """
-    scroll_class = "scroll one-sided" if is_block_one_sided else "scroll"
-    return (
-        f'<div class="{scroll_class}"><table class="diff unified">\n{unified}\n</table>'
-        f'<table class="diff split"><colgroup><col><col></colgroup>\n{split}\n</table></div>'
-    )
-
-
-def render_code_table(
+def render_walkthrough_code_table(
     annotated: Sequence[AnnotatedLine], indexes: Sequence[int], context: PageContext
 ) -> str:
-    """Return the chosen lines as unified and split tables, gap rows between runs."""
-    unified_rows: list[str] = []
-    split_rows: list[str] = []
-    paired: list[SplitRow] = []
-    for position, run in enumerate(split_runs(indexes)):
-        if position:
-            unified_rows.append(render_gap_row(CODE_TABLE_COLUMN_COUNT))
-            split_rows.append(render_gap_row(SPLIT_TABLE_COLUMN_COUNT))
-        unified_rows.extend(render_code_row(annotated[index], context) for index in run)
-        run_rows = pair_split_rows(annotated, run)
-        paired.extend(run_rows)
-        split_rows.extend(render_split_row(row, annotated, context) for row in run_rows)
-    return render_both_tables("\n".join(unified_rows), "\n".join(split_rows), is_one_sided(paired))
-
-
-def render_hunk_bodies(rows: str, hunk: Hunk, number: int, column_count: int) -> str:
-    """Return one hunk as a table body, folded behind a toggle when no step explains it.
-
-    data-hunk pairs the toggle of the unified table with the one of the
-    split table, so unfolding a hunk in one view unfolds it in both.
-    """
-    if hunk.is_explained:
-        return f'<tbody class="hunk">\n{rows}\n</tbody>'
-    noun = "line" if hunk.changed_count == 1 else "lines"
-    return (
-        f'<tbody class="hunk-toggle" data-hunk="{number}"><tr><td colspan="{column_count}">'
-        f'<button type="button" class="hunk-show" aria-expanded="false">Show {hunk.changed_count} unexplained changed {noun}</button>'
-        f'</td></tr></tbody><tbody class="hunk is-unexplained" hidden>\n{rows}\n</tbody>'
+    """Return the chosen lines of an excerpt as unified and split tables."""
+    return render_code_table(
+        [entry.line for entry in annotated], indexes,
+        lambda index, view: decorate_walkthrough_line(annotated[index], view, context),
     )
 
 
-def render_hunked_table(annotated: Sequence[AnnotatedLine], context: PageContext) -> str:
+def describe_fold_label(hunk: Hunk) -> str | None:
+    """Return the button text that folds a hunk no step explains, or None to show it."""
+    if hunk.is_explained:
+        return None
+    noun = "line" if hunk.changed_count == 1 else "lines"
+    return f"Show {hunk.changed_count} unexplained changed {noun}"
+
+
+def render_walkthrough_hunked_table(annotated: Sequence[AnnotatedLine], context: PageContext) -> str:
     """Return a file's shown lines, unified and split, with unexplained hunks folded."""
-    unified_bodies: list[str] = []
-    split_bodies: list[str] = []
-    paired: list[SplitRow] = []
-    for number, hunk in enumerate(split_hunks(annotated, select_visible_indexes(annotated))):
-        if number:
-            unified_bodies.append(f'<tbody class="gap">{render_gap_row(CODE_TABLE_COLUMN_COUNT)}</tbody>')
-            split_bodies.append(f'<tbody class="gap">{render_gap_row(SPLIT_TABLE_COLUMN_COUNT)}</tbody>')
-        unified_rows = "\n".join(render_code_row(annotated[index], context) for index in hunk.indexes)
-        hunk_rows = pair_split_rows(annotated, hunk.indexes)
-        paired.extend(hunk_rows)
-        split_rows = "\n".join(render_split_row(row, annotated, context) for row in hunk_rows)
-        unified_bodies.append(render_hunk_bodies(unified_rows, hunk, number, CODE_TABLE_COLUMN_COUNT))
-        split_bodies.append(render_hunk_bodies(split_rows, hunk, number, SPLIT_TABLE_COLUMN_COUNT))
-    return render_both_tables("\n".join(unified_bodies), "\n".join(split_bodies), is_one_sided(paired))
+    hunks = [
+        TableHunk(indexes=hunk.indexes, fold_label=describe_fold_label(hunk))
+        for hunk in split_hunks(annotated, select_visible_indexes(annotated))
+    ]
+    return render_hunked_table(
+        [entry.line for entry in annotated], hunks,
+        lambda index, view: decorate_walkthrough_line(annotated[index], view, context),
+    )
 
 
 def render_note_store(walkthrough: Mapping[str, Any]) -> str:
@@ -1045,7 +840,7 @@ def render_excerpt_detail(reference: ExcerptReference, snapshot: RangeSnapshot, 
         f'<span class="lines">L{reference.start_line}-{reference.end_line}</span>'
         f'<button type="button" class="to-diff" data-path="{escape_html(reference.path)}" '
         f'data-start="{reference.start_line}">Full diff</button></summary>'
-        f"{render_code_table(annotated, indexes, context)}</details>"
+        f"{render_walkthrough_code_table(annotated, indexes, context)}</details>"
     )
 
 
@@ -1113,7 +908,7 @@ def render_file_section(
         f'<span class="explained" title="{entry.explained_count} of {changed} changed lines explained">'
         f"{share}</span></button></h3>\n"
         f'<div class="file-body" id="file-body-{number}"{" hidden" if is_collapsed else ""}>'
-        f"{render_hunked_table(annotated, context)}</div>\n</section>"
+        f"{render_walkthrough_hunked_table(annotated, context)}</div>\n</section>"
     )
 
 

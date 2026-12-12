@@ -23,7 +23,6 @@ from render_walkthrough import (
     MAX_FIGURE_BYTES,
     AnnotatedLine,
     DiffLine,
-    SplitRow,
     ExcerptReference,
     FileChange,
     Hunk,
@@ -39,7 +38,6 @@ from render_walkthrough import (
     describe_explained_share,
     embed_figure,
     format_short_revision,
-    pair_split_rows,
     parse_unified_diff,
     read_range_snapshot,
     read_template,
@@ -304,37 +302,6 @@ class FileCoverageTest(unittest.TestCase):
         coverages = build_file_coverages(walkthrough, snapshot)
 
         self.assertTrue(coverages[0].has_unexplained_hunk)
-
-
-def build_paired_lines() -> list[AnnotatedLine]:
-    kinds = ["delete", "add", "delete", "add"]
-    return [
-        AnnotatedLine(line=DiffLine(kind=kind, old_line=None, new_line=None, text=kind), step_numbers=(), note_ids=())
-        for kind in kinds
-    ]
-
-
-class PairSplitRowsTest(unittest.TestCase):
-    def pair_sample(self) -> list[SplitRow]:
-        annotated = annotate_lines(parse_unified_diff(SAMPLE_DIFF), [])
-        return pair_split_rows(annotated, list(range(len(annotated))))
-
-    def test_should_pair_context_line_with_itself(self) -> None:
-        self.assertEqual(self.pair_sample()[0], SplitRow(left=0, right=0))
-
-    def test_should_pair_deletion_with_following_addition(self) -> None:
-        self.assertEqual(self.pair_sample()[1], SplitRow(left=1, right=2))
-
-    def test_should_leave_left_empty_beside_extra_addition(self) -> None:
-        self.assertEqual(self.pair_sample()[2], SplitRow(left=None, right=3))
-
-    def test_should_leave_right_empty_beside_deletion_without_addition(self) -> None:
-        self.assertEqual(self.pair_sample()[4], SplitRow(left=5, right=None))
-
-    def test_should_restart_pairing_after_additions(self) -> None:
-        rows = pair_split_rows(build_paired_lines(), [0, 1, 2, 3])
-
-        self.assertEqual(rows, [SplitRow(left=0, right=1), SplitRow(left=2, right=3)])
 
 
 class SplitHunksTest(unittest.TestCase):
