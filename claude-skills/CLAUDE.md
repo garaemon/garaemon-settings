@@ -127,20 +127,21 @@ make an equally strong, written argument here.
 
 Treat this as a one-off, not a precedent.
 
-### Documented exception: `pr-walkthrough` runs `gh` and a loopback server on the host
+### Documented exception: `pr-walkthrough` and `branch-review` run a loopback server on the host
 
-`skills/pr-walkthrough` reads the pull request with `gh` and serves the page it
-renders from `branch-review/scripts/serve_walkthrough.py` on the host. The
-exception rests on these facts:
+`skills/pr-walkthrough` reads the pull request with `gh`. It and
+`skills/branch-review` serve the page they render from
+`branch-review/scripts/serve_walkthrough.py` on the host. The exception rests
+on these facts:
 
-- The skill carries no credential of its own. `gh` authenticates from the
-  host's own login, and the skill allows only the read-only `gh pr view` and
-  `gh issue view`.
+- `pr-walkthrough` carries no credential of its own. `gh` authenticates from
+  the host's own login, and the skill allows only the read-only `gh pr view`
+  and `gh issue view`.
 - The server binds `127.0.0.1` only. It rejects requests whose `Host` or
   `Origin` is not its own, and accepts a POST only as `application/json`.
-- The server serves one generated file, `WALKTHROUGH.html`, and the reader's
-  messages as JSON. It writes only inside the directory that holds the page,
-  and makes no outbound request.
+- The server serves one generated file, `WALKTHROUGH.html` or `REVIEW.html`,
+  and the reader's messages as JSON. It writes only inside the state directory
+  that the skill passes it, and makes no outbound request.
 - The browser that shows the page runs on the host, so a container would need
   a published port, which widens the exposure.
 
