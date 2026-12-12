@@ -19,8 +19,10 @@ _script_path = os.path.join(
 _script_path = os.path.abspath(_script_path)
 _loader = importlib.machinery.SourceFileLoader("git_commit_llm", _script_path)
 _spec = importlib.util.spec_from_loader("git_commit_llm", _loader)
+if _spec is None:
+    raise ImportError(f"cannot load {_script_path}")
 gcl = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(gcl)
+_loader.exec_module(gcl)
 
 
 # ---------------------------------------------------------------------------

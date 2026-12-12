@@ -150,14 +150,16 @@ encoding a rule as a lint rule whenever the linter can express it.
 
 Pass targets to narrow the run: `shell`, `markdown`, `javascript`, `yaml`,
 `python`, `ansible`, `whitespace`. Rule configuration lives at the repository
-root (`.markdownlint.yaml`, `eslint.config.mjs`, `.yamllint.yaml`, `ruff.toml`),
+root (`.markdownlint.yaml`, `eslint.config.mjs`, `.yamllint.yaml`, `ruff.toml`,
+`pyrightconfig.json`),
 except where one dialect needs its own: `dotfiles/.shellcheckrc` covers the zsh
 startup files, and `ansible/.ansible-lint` covers the playbooks.
 
 The script runs through [uv](https://docs.astral.sh/uv/), which supplies
 Python 3.11 or later. The linters arrive in three ways:
 
-- `uvx` fetches the pinned versions of ruff, yamllint, and ansible-lint.
+- `uvx` fetches the pinned versions of ruff, pyright, yamllint, and
+  ansible-lint. The `python` target runs ruff, then the pyright type check.
 - `npx` fetches the pinned version of markdownlint-cli2, so the `markdown`
   target needs Node.js.
 - ShellCheck must already be on the `PATH`.

@@ -70,7 +70,9 @@ def render_sample_page(
 
 def extract_component_rules(page: str) -> list[str]:
     """Return every CSS rule of the page that is not a color-token block."""
-    style = re.search(r"<style>(.*?)</style>", page, re.DOTALL).group(1)
+    style_match = re.search(r"<style>(.*?)</style>", page, re.DOTALL)
+    assert style_match is not None
+    style = style_match.group(1)
     without_media = re.sub(r"@media[^{]*\{", "", style)
     rules = re.findall(r"([^{}]+)\{([^{}]*)\}", without_media)
     return [f"{selector.strip()} {{{body}}}" for selector, body in rules if ":root" not in selector]
@@ -694,7 +696,9 @@ class RenderHtmlPageTest(unittest.TestCase):
         )
 
     def test_should_draw_diagram(self) -> None:
-        self.assertIn('data-point="raise"', re.search(r"<svg.*?</svg>", render_sample_page(), re.DOTALL).group(0))
+        svg_match = re.search(r"<svg.*?</svg>", render_sample_page(), re.DOTALL)
+
+        self.assertIn('data-point="raise"', svg_match.group(0) if svg_match else "")
 
     def test_should_skip_diagram_when_walkthrough_has_none(self) -> None:
         walkthrough = build_sample_walkthrough()
