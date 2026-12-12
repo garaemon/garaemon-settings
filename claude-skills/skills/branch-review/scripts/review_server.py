@@ -42,7 +42,7 @@ from dataclasses import asdict, dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from typing import Any
+from typing import Optional, Union
 
 from post_review import (
     DraftReview,
@@ -52,6 +52,14 @@ from post_review import (
     load_draft_review,
 )
 from list_commentable_lines import resolve_pull_request_target
+from json_value import (
+    JsonValue,
+    read_object_list,
+    read_optional_integer,
+    read_optional_text,
+    read_required_text,
+    require_object,
+)
 from diff_table import DiffLine, TableHunk, decorate_nothing, parse_unified_diff, render_hunked_table
 from render_review import escape_html, load_review, render_markdown_subset, substitute_template
 from render_walkthrough import read_changes, read_shared_parts, resolve_commit, run_git
@@ -63,14 +71,16 @@ from serve_walkthrough import (
     LOOPBACK_ADDRESS,
     PUBLISHED_KIND,
     REQUEST_READ_TIMEOUT_SECONDS,
-    SERVER_GONE_EXIT_STATUS,
+    ThreadEntry,
     WalkthroughServer,
     answer_safely,
     append_message,
+    append_posted_message,
     build_thread,
     describe_post_refusal,
     is_own_host,
     parse_posted_message,
+    print_wait_result,
     read_json_body,
     retract_comment,
     run_until_idle,
@@ -129,6 +139,80 @@ class PublishedReview:
     url: str
     comment_count: int
     draft_version: str
+
+
+@dataclass(frozen=True)
+class FindingView:
+    """One finding as the page shows it; line numbers the head side of the diff."""
+
+    id: str
+    title: str
+    category: str
+    path: str | None
+    line: int | None
+    body_html: str
+
+
+@dataclass(frozen=True)
+class ReviewView:
+    """The review as the page shows it."""
+
+    title: str
+    branch: str | None
+    range: str | None
+    overall_html: str
+    findings: tuple[FindingView, ...]
+
+
+@dataclass(frozen=True)
+class ReviewLoadError:
+    """review.json could not be read; the page shows why."""
+
+    error: str
+
+
+@dataclass(frozen=True)
+class DraftCommentView:
+    """One comment of the draft as the page shows it."""
+
+    path: str
+    line: int
+    body_html: str
+
+
+@dataclass(frozen=True)
+class DraftView:
+    """The draft as the page shows it; version names the file it came from."""
+
+    version: str
+    body_html: str
+    comments: tuple[DraftCommentView, ...]
+
+
+@dataclass(frozen=True)
+class DraftLoadError:
+    """draft.json exists but cannot be used; the page shows why."""
+
+    version: str
+    error: str
+
+
+@dataclass(frozen=True)
+class SessionState:
+    """Everything the page polls for: review, conversation, draft, and its fate."""
+
+    review: Union[ReviewView, ReviewLoadError]
+    messages: tuple[ThreadEntry, ...]
+    draft: Union[DraftView, DraftLoadError, None]
+    published: Optional[PublishedReview]
+    pull_request: Optional[PullRequestTarget]
+
+
+@dataclass(frozen=True)
+class PostedId:
+    """The answer to a POST that stored a record: the id the record got."""
+
+    id: str
 
 
 class PublishConflict(ValueError):
@@ -201,32 +285,37 @@ def render_session_page(diff_files: Sequence[DiffFile], template_path: Path = PA
     return substitute_template(template_path.read_text(encoding="utf-8"), values)
 
 
-def build_review_view(review_path: Path) -> dict[str, Any]:
-    """Return the review as the page shows it, or {"error": ...} when it does not load."""
+def parse_finding_view(finding: JsonValue, category: str) -> FindingView:
+    """Return one finding of review.json as the page shows it."""
+    fields = require_object(finding, "a finding")
+    return FindingView(
+        id=read_required_text(fields, "id"),
+        title=read_required_text(fields, "title"),
+        category=category,
+        path=read_optional_text(fields, "path"),
+        line=read_optional_integer(fields, "line"),
+        body_html=render_markdown_subset(read_required_text(fields, "body")),
+    )
+
+
+def build_review_view(review_path: Path) -> Union[ReviewView, ReviewLoadError]:
+    """Return the review as the page shows it, or why it does not load."""
     try:
-        review = load_review(review_path)
+        review = require_object(load_review(review_path), "the review")
+        findings = tuple(
+            parse_finding_view(finding, read_required_text(category, "name"))
+            for category in read_object_list(review, "categories")
+            for finding in read_object_list(category, "findings")
+        )
+        return ReviewView(
+            title=read_required_text(review, "title"),
+            branch=read_optional_text(review, "branch"),
+            range=read_optional_text(review, "range"),
+            overall_html=render_markdown_subset(read_optional_text(review, "overall_comments") or ""),
+            findings=findings,
+        )
     except (OSError, ValueError) as error:
-        return {"error": f"{review_path}: {error}"}
-    findings = [
-        {
-            "id": finding["id"],
-            "title": finding["title"],
-            "category": category["name"],
-            "path": finding.get("path"),
-            "line": finding.get("line"),
-            "body_html": render_markdown_subset(finding["body"]),
-        }
-        for category in review["categories"]
-        for finding in category["findings"]
-    ]
-    return {
-        "title": review["title"],
-        "branch": review.get("branch"),
-        "range": review.get("range"),
-        "pull_request": review.get("pull_request"),
-        "overall_html": render_markdown_subset(review.get("overall_comments", "")),
-        "findings": findings,
-    }
+        return ReviewLoadError(error=f"{review_path}: {error}")
 
 
 def read_draft_version(directory: Path) -> str:
@@ -235,7 +324,7 @@ def read_draft_version(directory: Path) -> str:
     return str(draft_path.stat().st_mtime_ns) if draft_path.exists() else ""
 
 
-def build_draft_view(directory: Path) -> dict[str, Any] | None:
+def build_draft_view(directory: Path) -> Union[DraftView, DraftLoadError, None]:
     """Return the draft as the page shows it, or None before Claude writes one."""
     version = read_draft_version(directory)
     if not version:
@@ -243,15 +332,15 @@ def build_draft_view(directory: Path) -> dict[str, Any] | None:
     try:
         draft = load_draft_review(str(directory / DRAFT_NAME))
     except (OSError, ValueError) as error:
-        return {"version": version, "error": str(error)}
-    return {
-        "version": version,
-        "body_html": render_markdown_subset(draft.body),
-        "comments": [
-            {"path": comment.path, "line": comment.line, "body_html": render_markdown_subset(comment.body)}
+        return DraftLoadError(version=version, error=str(error))
+    return DraftView(
+        version=version,
+        body_html=render_markdown_subset(draft.body),
+        comments=tuple(
+            DraftCommentView(path=comment.path, line=comment.line, body_html=render_markdown_subset(comment.body))
             for comment in draft.comments
-        ],
-    }
+        ),
+    )
 
 
 def read_published(directory: Path) -> PublishedReview | None:
@@ -259,19 +348,26 @@ def read_published(directory: Path) -> PublishedReview | None:
     published_path = directory / PUBLISHED_NAME
     if not published_path.exists():
         return None
-    return PublishedReview(**json.loads(published_path.read_text(encoding="utf-8")))
+    fields = require_object(json.loads(published_path.read_text(encoding="utf-8")), PUBLISHED_NAME)
+    comment_count = read_optional_integer(fields, "comment_count")
+    if comment_count is None:
+        raise ValueError(f'{PUBLISHED_NAME}: "comment_count" must be an integer')
+    return PublishedReview(
+        url=read_required_text(fields, "url"),
+        comment_count=comment_count,
+        draft_version=read_required_text(fields, "draft_version"),
+    )
 
 
-def build_state(directory: Path, session: SessionInfo) -> dict[str, Any]:
+def build_state(directory: Path, session: SessionInfo) -> SessionState:
     """Return everything the page polls for: review, conversation, draft and its fate."""
-    published = read_published(directory)
-    return {
-        "review": build_review_view(session.review_path),
-        "messages": build_thread(directory)["messages"],
-        "draft": build_draft_view(directory),
-        "published": asdict(published) if published else None,
-        "pull_request": asdict(session.pull_request) if session.pull_request else None,
-    }
+    return SessionState(
+        review=build_review_view(session.review_path),
+        messages=build_thread(directory).messages,
+        draft=build_draft_view(directory),
+        published=read_published(directory),
+        pull_request=session.pull_request,
+    )
 
 
 def publish_draft(directory: Path, draft_version: str, publisher: Publisher | None) -> PublishedReview:
@@ -319,7 +415,7 @@ class ReviewSessionRequestHandler(BaseHTTPRequestHandler):
     publisher: Publisher | None
     timeout = REQUEST_READ_TIMEOUT_SECONDS
 
-    def log_message(self, format: str, *args: Any) -> None:
+    def log_message(self, format: str, *args: object) -> None:
         """Stay silent: the page polls every few seconds."""
 
     def do_GET(self) -> None:
@@ -368,22 +464,18 @@ class ReviewSessionRequestHandler(BaseHTTPRequestHandler):
             else:
                 send_json(self, HTTPStatus.OK, answer)
 
-    def store_posted(self, route: str, payload: Any) -> dict[str, Any] | None:
+    def store_posted(self, route: str, payload: JsonValue) -> Union[PostedId, PublishedReview, None]:
         """Act on a POST; return the answer, or None for an unknown route."""
         if route == "/messages":
-            return {"id": append_message(self.directory, **parse_posted_message(payload, PAGE_KINDS)).id}
+            return PostedId(id=append_posted_message(self.directory, parse_posted_message(payload, PAGE_KINDS)).id)
         if route == "/finish":
-            return {"id": append_message(self.directory, kind=FINISH_KIND, text="").id}
+            return PostedId(id=append_message(self.directory, kind=FINISH_KIND, text="").id)
         if route == "/retract":
-            target = payload.get("id") if isinstance(payload, dict) else None
-            if not isinstance(target, str):
-                raise ValueError('"id" must name a comment')
-            return {"id": retract_comment(self.directory, target).id}
+            target = read_required_text(require_object(payload, "the body"), "id")
+            return PostedId(id=retract_comment(self.directory, target).id)
         if route == "/publish":
-            version = payload.get("draft_version") if isinstance(payload, dict) else None
-            if not isinstance(version, str):
-                raise ValueError('"draft_version" must be a string')
-            return asdict(publish_draft(self.directory, version, self.publisher))
+            version = read_required_text(require_object(payload, "the body"), "draft_version")
+            return publish_draft(self.directory, version, self.publisher)
         return None
 
 
@@ -490,9 +582,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "serve":
             return serve(args)
         if args.command == "wait":
-            result = wait_for_messages(directory)
-            print(json.dumps(result, ensure_ascii=False, indent=2))
-            return SERVER_GONE_EXIT_STATUS if result["status"] == "gone" else 0
+            return print_wait_result(wait_for_messages(directory))
         if args.command == "check-draft":
             return check_draft(directory)
         write_reply(directory, args.id, Path(args.file).read_text(encoding="utf-8"))

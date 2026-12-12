@@ -21,7 +21,6 @@ import unittest
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from typing import Any
 
 import serve_walkthrough
 from serve_walkthrough import (
@@ -32,6 +31,7 @@ from serve_walkthrough import (
     QUESTION_KIND,
     SERVER_GONE_EXIT_STATUS,
     SERVER_INFO_NAME,
+    MessagesArrived,
     append_message,
     build_thread,
     create_server,
@@ -42,6 +42,7 @@ from serve_walkthrough import (
     wait_for_messages,
     write_reply,
 )
+from json_value import JsonObject, JsonValue
 from render_walkthrough import HTML_REPORT_NAME
 
 
@@ -150,7 +151,7 @@ class RetractTest(DirectoryTestCase):
 
         retract_comment(self.directory, comment_id)
 
-        self.assertEqual(build_thread(self.directory)["messages"], [])
+        self.assertEqual(build_thread(self.directory).messages, ())
 
     def test_should_not_deliver_retracted_comment(self) -> None:
         comment_id = self.add(COMMENT_KIND)
@@ -180,14 +181,14 @@ class ReplyTest(DirectoryTestCase):
 
         thread = build_thread(self.directory)
 
-        self.assertEqual(thread["messages"][0]["reply_html"], "<p>Use <code>&lt;b&gt;</code> here.</p>")
+        self.assertEqual(thread.messages[0].reply_html, "<p>Use <code>&lt;b&gt;</code> here.</p>")
 
     def test_should_leave_unanswered_message_without_reply(self) -> None:
         self.add(QUESTION_KIND)
 
         thread = build_thread(self.directory)
 
-        self.assertIsNone(thread["messages"][0]["reply_html"])
+        self.assertIsNone(thread.messages[0].reply_html)
 
     def test_should_reject_reply_to_unknown_message(self) -> None:
         with self.assertRaisesRegex(ValueError, "m9"):
@@ -196,12 +197,12 @@ class ReplyTest(DirectoryTestCase):
     def test_should_leave_finish_marker_out_of_thread(self) -> None:
         self.add(FINISH_KIND)
 
-        self.assertEqual(build_thread(self.directory)["messages"], [])
+        self.assertEqual(build_thread(self.directory).messages, ())
 
     def test_should_mark_comment_pending_until_finish(self) -> None:
         self.add(COMMENT_KIND)
 
-        self.assertTrue(build_thread(self.directory)["messages"][0]["pending"])
+        self.assertTrue(build_thread(self.directory).messages[0].pending)
 
 
 def start_and_reap() -> int:
@@ -218,7 +219,7 @@ class WaitForMessagesTest(DirectoryTestCase):
     def test_should_report_closed_when_no_server_runs(self) -> None:
         result = wait_for_messages(self.directory, sleep=lambda seconds: None)
 
-        self.assertEqual(result["status"], "closed")
+        self.assertEqual(result.status, "closed")
 
     def test_should_return_question_while_server_runs(self) -> None:
         self.write_server_info(os.getpid())
@@ -226,7 +227,7 @@ class WaitForMessagesTest(DirectoryTestCase):
 
         result = wait_for_messages(self.directory, sleep=lambda seconds: None)
 
-        self.assertEqual(result["messages"][0]["text"], "Why 3?")
+        self.assertEqual(result.messages[0].text if isinstance(result, MessagesArrived) else None, "Why 3?")
 
     def test_should_not_return_the_same_question_again(self) -> None:
         self.add(QUESTION_KIND)
@@ -236,21 +237,21 @@ class WaitForMessagesTest(DirectoryTestCase):
 
         result = wait_for_messages(self.directory, sleep=lambda seconds: None)
 
-        self.assertEqual(result["status"], "closed")
+        self.assertEqual(result.status, "closed")
 
     def test_should_report_gone_when_server_process_died(self) -> None:
         self.write_server_info(start_and_reap())
 
         result = wait_for_messages(self.directory, sleep=lambda seconds: None)
 
-        self.assertEqual(result["status"], "gone")
+        self.assertEqual(result.status, "gone")
 
     def test_should_report_gone_when_server_info_names_no_process(self) -> None:
         (self.directory / SERVER_INFO_NAME).write_text("{}", encoding="utf-8")
 
         result = wait_for_messages(self.directory, sleep=lambda seconds: None)
 
-        self.assertEqual(result["status"], "gone")
+        self.assertEqual(result.status, "gone")
 
 
 class HttpTest(DirectoryTestCase):
@@ -266,7 +267,7 @@ class HttpTest(DirectoryTestCase):
         self.addCleanup(self.server.shutdown)
 
     def request(
-        self, path: str, payload: Any = None, headers: dict[str, str] | None = None
+        self, path: str, payload: JsonValue = None, headers: dict[str, str] | None = None
     ) -> Response:
         data = None if payload is None else json.dumps(payload).encode("utf-8")
         request_headers = {"Content-Type": "application/json"} if data is not None else {}
@@ -278,8 +279,8 @@ class HttpTest(DirectoryTestCase):
         except urllib.error.HTTPError as error:
             return Response(status=error.code, body=error.read().decode("utf-8"))
 
-    def post_question(self, **overrides: Any) -> int:
-        payload = {"kind": QUESTION_KIND, "text": "Why 3?", "path": "app.py", "line": 2, "step": 1}
+    def post_question(self, **overrides: JsonValue) -> int:
+        payload: JsonObject = {"kind": QUESTION_KIND, "text": "Why 3?", "path": "app.py", "line": 2, "step": 1}
         payload.update(overrides)
         return self.request("/messages", payload).status
 
@@ -425,7 +426,7 @@ class HttpTest(DirectoryTestCase):
     def break_message_log(self) -> None:
         (self.directory / MESSAGE_LOG_NAME).write_text('{"id": "m1", "kind"\n', encoding="utf-8")
 
-    def request_quietly(self, path: str, payload: Any = None) -> Response:
+    def request_quietly(self, path: str, payload: JsonValue = None) -> Response:
         with contextlib.redirect_stderr(io.StringIO()):
             return self.request(path, payload)
 
@@ -501,7 +502,7 @@ class MainTest(DirectoryTestCase):
 
         self.run_main("reply", str(self.directory), "--id", question_id, "--file", str(reply_path))
 
-        self.assertEqual(build_thread(self.directory)["messages"][0]["reply_html"], "<p>Because.</p>")
+        self.assertEqual(build_thread(self.directory).messages[0].reply_html, "<p>Because.</p>")
 
     def test_should_fail_reply_to_unknown_message(self) -> None:
         reply_path = self.directory / "reply.md"
