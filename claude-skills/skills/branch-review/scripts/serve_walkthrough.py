@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Serve WALKTHROUGH.html and carry the reader's messages to Claude and back.
+"""Serve a rendered page and carry the reader's messages to Claude and back.
 
 The page that render_walkthrough.py writes is static. Served by this script,
 it also lets the reader type: a question about an idea or a line, or review
-comments on lines. The pr-walkthrough skill runs three subcommands:
+comments on lines. The pr-walkthrough skill runs three subcommands, and
+review_server.py reuses the message files and the waiting loop:
 
     serve_walkthrough.py serve DIR --open
         Serve DIR/WALKTHROUGH.html on 127.0.0.1 and open it in the browser.
@@ -27,12 +28,13 @@ the reader clicks "Finish review", then delivered together.
 
     {"status": "messages", "review_finished": false, "messages": [
         {"id": "m3", "kind": "question", "text": "...", "path": "src/a.py",
-         "line": 47, "step": 2, "point": "a"}]}
+         "line": 47, "step": 2, "point": "a", "finding": null}]}
     {"status": "closed"}
     {"status": "gone", "message": "..."}
 
-"path", "line", "step" and "point" say what the reader had selected, and are
-null when nothing was; "point" is the id of an approach point. A comment on
+"path", "line", "step", "point" and "finding" say what the reader had
+selected, and are null when nothing was; "point" is the id of an approach
+point of a walkthrough, and "finding" the id of a review finding. A comment on
 a deleted line carries "old_line" (its number at the base) instead of "line".
 "review_finished" is true when the batch ends a review round; it can be true
 with no messages, which means the reader approved the change.
@@ -54,13 +56,15 @@ import time
 import traceback
 import webbrowser
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, is_dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from types import FrameType
+from typing import Literal, Union
 from urllib.parse import urlsplit
 
+from json_value import JsonValue, read_optional_integer, read_optional_text, require_object
 from render_review import render_markdown_subset
 from render_walkthrough import HTML_REPORT_NAME
 
@@ -76,6 +80,12 @@ FINISH_KIND = "finish"
 # holds the id of that comment.
 RETRACT_KIND = "retract"
 POSTABLE_KINDS = (QUESTION_KIND, COMMENT_KIND)
+# review_server.py adds these. A draft request asks Claude to write the pull
+# request review; a published record says the user created it on GitHub.
+DRAFT_REQUEST_KIND = "draft_request"
+PUBLISHED_KIND = "published"
+# Claude gets these as soon as they arrive; comments wait for "Finish review".
+IMMEDIATE_KINDS = (QUESTION_KIND, DRAFT_REQUEST_KIND, PUBLISHED_KIND)
 
 LOOPBACK_ADDRESS = "127.0.0.1"
 MAX_REQUEST_BYTES = 64 * 1024
@@ -100,9 +110,10 @@ class Message:
     kind is "question", "comment", "finish" or "retract". A retract record
     withdraws a pending comment, and its text holds that comment's id.
     path, line, step and point describe what the reader had selected; line
-    is a line number at the head revision, and point is the id of an
-    approach point. old_line is set instead of line when the reader selected
-    a line the range deleted, and numbers that line at the base revision.
+    is a line number at the head revision, point is the id of an approach
+    point, and finding is the id of a review finding. old_line is set instead
+    of line when the reader selected a line the range deleted, and numbers
+    that line at the base revision.
     """
 
     id: str
@@ -114,6 +125,82 @@ class Message:
     created_at: str
     point: str | None = None
     old_line: int | None = None
+    finding: str | None = None
+
+
+@dataclass(frozen=True)
+class PostedMessage:
+    """A question or comment as the page posted it, before it gets an id."""
+
+    kind: str
+    text: str
+    path: str | None = None
+    line: int | None = None
+    step: int | None = None
+    point: str | None = None
+    old_line: int | None = None
+    finding: str | None = None
+
+
+@dataclass(frozen=True)
+class ThreadEntry:
+    """One message as the page shows it, with Claude's reply rendered to HTML.
+
+    pending marks a comment whose review round the reader has not finished.
+    reply_html is None until Claude replies.
+    """
+
+    id: str
+    kind: str
+    text: str
+    path: str | None
+    line: int | None
+    step: int | None
+    created_at: str
+    point: str | None
+    old_line: int | None
+    finding: str | None
+    reply_html: str | None
+    pending: bool
+
+
+@dataclass(frozen=True)
+class Thread:
+    """What the page polls: the messages, and a token of the rendered page.
+
+    page_version changes whenever the page is rendered again, so an open page
+    can tell that it is stale.
+    """
+
+    messages: tuple[ThreadEntry, ...]
+    page_version: str
+
+
+@dataclass(frozen=True)
+class MessagesArrived:
+    """`wait` hands Claude these messages; review_finished ends a review round."""
+
+    review_finished: bool
+    messages: tuple[Message, ...]
+    status: Literal["messages"] = "messages"
+
+
+@dataclass(frozen=True)
+class ServerClosed:
+    """`wait` found the server stopped cleanly."""
+
+    status: Literal["closed"] = "closed"
+
+
+@dataclass(frozen=True)
+class ServerGone:
+    """`wait` found server.json naming a process that is no longer running."""
+
+    message: str
+    status: Literal["gone"] = "gone"
+
+
+WaitResult = Union[MessagesArrived, ServerClosed, ServerGone]
 
 
 @dataclass(frozen=True)
@@ -151,6 +238,7 @@ def append_message(
     step: int | None = None,
     point: str | None = None,
     old_line: int | None = None,
+    finding: str | None = None,
 ) -> Message:
     """Store a message and return it with the id it was given.
 
@@ -168,11 +256,20 @@ def append_message(
         created_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         point=point,
         old_line=old_line,
+        finding=finding,
     )
     row = (json.dumps(asdict(message), ensure_ascii=False) + "\n").encode("utf-8")
     with (directory / MESSAGE_LOG_NAME).open("ab") as log_file:
         log_file.write(row)
     return message
+
+
+def append_posted_message(directory: Path, posted: PostedMessage) -> Message:
+    """Store what the page posted; the same lock rule as append_message applies."""
+    return append_message(
+        directory, kind=posted.kind, text=posted.text, path=posted.path, line=posted.line,
+        step=posted.step, point=posted.point, old_line=posted.old_line, finding=posted.finding,
+    )
 
 
 def read_delivered_ids(directory: Path) -> set[str]:
@@ -211,7 +308,7 @@ def select_deliverable(directory: Path) -> Deliverable:
         message
         for message in messages
         if message.id not in delivered_ids
-        and (message.kind == QUESTION_KIND or message.id in finished_ids)
+        and (message.kind in IMMEDIATE_KINDS or message.id in finished_ids)
     )
     new_finish_ids = tuple(
         message.id
@@ -260,17 +357,21 @@ def write_reply(directory: Path, message_id: str, text: str) -> None:
     reply_path.write_text(text, encoding="utf-8")
 
 
-def build_thread(directory: Path) -> dict[str, Any]:
-    """Return what the page shows: each message, its reply as HTML, and its state.
+def build_thread_entry(message: Message, reply_html: str | None, is_pending: bool) -> ThreadEntry:
+    """Return the message with its reply and state, as the page shows it."""
+    return ThreadEntry(
+        id=message.id, kind=message.kind, text=message.text, path=message.path, line=message.line,
+        step=message.step, created_at=message.created_at, point=message.point,
+        old_line=message.old_line, finding=message.finding, reply_html=reply_html, pending=is_pending,
+    )
 
-    "pending" marks a comment whose review round the reader has not finished.
-    "page_version" changes whenever the page is rendered again, so an open
-    page can tell that it is stale.
-    """
+
+def build_thread(directory: Path) -> Thread:
+    """Return what the page shows: each question and comment, its reply, and its state."""
     messages = read_messages(directory)
     finished_ids = list_finished_ids(messages)
     retracted = list_retracted_ids(messages)
-    entries: list[dict[str, Any]] = []
+    entries: list[ThreadEntry] = []
     for message in messages:
         if message.kind not in POSTABLE_KINDS or message.id in retracted:
             continue
@@ -281,38 +382,32 @@ def build_thread(directory: Path) -> dict[str, Any]:
             else None
         )
         is_pending = message.kind == COMMENT_KIND and message.id not in finished_ids
-        entries.append({**asdict(message), "reply_html": reply_html, "pending": is_pending})
+        entries.append(build_thread_entry(message, reply_html, is_pending))
     page_path = directory / HTML_REPORT_NAME
     page_version = str(page_path.stat().st_mtime_ns) if page_path.exists() else ""
-    return {"messages": entries, "page_version": page_version}
+    return Thread(messages=tuple(entries), page_version=page_version)
 
 
-def parse_posted_message(payload: Any) -> dict[str, Any]:
-    """Return the fields of a posted message; raise ValueError when one is malformed."""
-    if not isinstance(payload, dict):
-        raise ValueError("the body must be a JSON object")
-    kind, text = payload.get("kind"), payload.get("text")
-    if kind not in POSTABLE_KINDS:
-        raise ValueError(f'"kind" must be one of {", ".join(POSTABLE_KINDS)}')
+def parse_posted_message(
+    payload: JsonValue, allowed_kinds: Sequence[str] = POSTABLE_KINDS
+) -> PostedMessage:
+    """Return the posted message; raise ValueError when a field is malformed."""
+    fields = require_object(payload, "the body")
+    kind, text = fields.get("kind"), fields.get("text")
+    if not isinstance(kind, str) or kind not in allowed_kinds:
+        raise ValueError(f'"kind" must be one of {", ".join(allowed_kinds)}')
     if not isinstance(text, str) or not text.strip():
         raise ValueError('"text" must be a non-empty string')
-    for key in ("path", "point"):
-        value = payload.get(key)
-        if value is not None and not isinstance(value, str):
-            raise ValueError(f'"{key}" must be a string')
-    for key in ("line", "step", "old_line"):
-        value = payload.get(key)
-        if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
-            raise ValueError(f'"{key}" must be an integer')
-    return {
-        "kind": kind,
-        "text": text.strip(),
-        "path": payload.get("path"),
-        "line": payload.get("line"),
-        "step": payload.get("step"),
-        "point": payload.get("point"),
-        "old_line": payload.get("old_line"),
-    }
+    return PostedMessage(
+        kind=kind,
+        text=text.strip(),
+        path=read_optional_text(fields, "path"),
+        line=read_optional_integer(fields, "line"),
+        step=read_optional_integer(fields, "step"),
+        point=read_optional_text(fields, "point"),
+        old_line=read_optional_integer(fields, "old_line"),
+        finding=read_optional_text(fields, "finding"),
+    )
 
 
 def send_body(handler: BaseHTTPRequestHandler, status: HTTPStatus, body: bytes, content_type: str) -> None:
@@ -325,14 +420,21 @@ def send_body(handler: BaseHTTPRequestHandler, status: HTTPStatus, body: bytes, 
     handler.wfile.write(body)
 
 
-def send_json(handler: BaseHTTPRequestHandler, status: HTTPStatus, payload: Any) -> None:
-    """Answer the request with payload as JSON."""
+def send_json(handler: BaseHTTPRequestHandler, status: HTTPStatus, payload: object) -> None:
+    """Answer the request with payload as JSON; a dataclass goes out as its fields."""
+    if is_dataclass(payload) and not isinstance(payload, type):
+        payload = asdict(payload)
     send_body(handler, status, json.dumps(payload).encode("utf-8"), "application/json")
 
 
 def list_own_hosts(handler: BaseHTTPRequestHandler) -> tuple[str, ...]:
     """Return the Host values that name the server answering this request."""
-    port = handler.server.server_address[1]
+    address = handler.server.server_address
+    # A loopback TCP server always has a (host, port) address; only a Unix
+    # socket server would have a path here.
+    if not isinstance(address, tuple):
+        raise ValueError(f"the server has no TCP address: {address!r}")
+    port = address[1]
     return (f"{LOOPBACK_ADDRESS}:{port}", f"localhost:{port}")
 
 
@@ -358,7 +460,7 @@ def describe_post_refusal(handler: BaseHTTPRequestHandler) -> tuple[HTTPStatus, 
     return None
 
 
-def read_json_body(handler: BaseHTTPRequestHandler) -> Any:
+def read_json_body(handler: BaseHTTPRequestHandler) -> JsonValue:
     """Return the request body as JSON; raise ValueError when it is not."""
     length = int(handler.headers.get("Content-Length") or 0)
     if length > MAX_REQUEST_BYTES:
@@ -392,13 +494,13 @@ class WalkthroughRequestHandler(BaseHTTPRequestHandler):
     directory: Path
     timeout = REQUEST_READ_TIMEOUT_SECONDS
 
-    def log_message(self, format: str, *args: Any) -> None:
+    def log_message(self, format: str, *args: object) -> None:
         """Stay silent: the page polls every few seconds."""
 
     def send_body(self, status: HTTPStatus, body: bytes, content_type: str) -> None:
         send_body(self, status, body, content_type)
 
-    def send_json(self, status: HTTPStatus, payload: Any) -> None:
+    def send_json(self, status: HTTPStatus, payload: object) -> None:
         send_json(self, status, payload)
 
     def read_route(self) -> str:
@@ -450,10 +552,10 @@ class WalkthroughRequestHandler(BaseHTTPRequestHandler):
             return
         self.send_json(HTTPStatus.OK, {"id": message.id})
 
-    def store_posted(self, payload: Any) -> Message:
+    def store_posted(self, payload: JsonValue) -> Message:
         """Store what a POST to a known route carries; raise ValueError if malformed."""
         if self.read_route() == "/messages":
-            return append_message(self.directory, **parse_posted_message(payload))
+            return append_posted_message(self.directory, parse_posted_message(payload))
         if self.read_route() == "/finish":
             return append_message(self.directory, kind=FINISH_KIND, text="")
         target = payload.get("id") if isinstance(payload, dict) else None
@@ -472,8 +574,8 @@ class WalkthroughServer(ThreadingHTTPServer):
     daemon_threads = True
     last_request_time: float = 0.0
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
+    def __init__(self, address: tuple[str, int], handler_class: type[BaseHTTPRequestHandler]) -> None:
+        super().__init__(address, handler_class)
         self.state_lock = threading.Lock()
 
     def note_request(self) -> None:
@@ -492,7 +594,7 @@ def create_server(directory: Path, port: int) -> WalkthroughServer:
     return server
 
 
-def stop_on_signal(signal_number: int, frame: Any) -> None:
+def stop_on_signal(signal_number: int, frame: FrameType | None) -> None:
     """Turn a termination signal into KeyboardInterrupt."""
     raise KeyboardInterrupt
 
@@ -547,25 +649,26 @@ def is_server_running(directory: Path) -> bool:
 
 def wait_for_messages(
     directory: Path, sleep: Callable[[float], None] = time.sleep
-) -> dict[str, Any]:
+) -> WaitResult:
     """Block until the reader sends something or the server stops; return the result."""
     while True:
         deliverable = select_deliverable(directory)
         if deliverable.consumed_ids:
             mark_delivered(directory, deliverable)
-            return {
-                "status": "messages",
-                "review_finished": deliverable.is_review_finished,
-                "messages": [asdict(message) for message in deliverable.messages],
-            }
+            return MessagesArrived(review_finished=deliverable.is_review_finished, messages=deliverable.messages)
         if not (directory / SERVER_INFO_NAME).exists():
-            return {"status": "closed"}
+            return ServerClosed()
         if not is_server_running(directory):
-            return {
-                "status": "gone",
-                "message": f"the server that wrote {SERVER_INFO_NAME} is no longer running; serve the page again",
-            }
+            return ServerGone(
+                message=f"the server that wrote {SERVER_INFO_NAME} is no longer running; serve the page again",
+            )
         sleep(WAIT_POLL_SECONDS)
+
+
+def print_wait_result(result: WaitResult) -> int:
+    """Print what `wait` found as JSON and return the exit status of the command."""
+    print(json.dumps(asdict(result), ensure_ascii=False, indent=2))
+    return SERVER_GONE_EXIT_STATUS if isinstance(result, ServerGone) else 0
 
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -598,9 +701,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "serve":
             return serve(directory, args.port, args.idle_timeout, args.open)
         if args.command == "wait":
-            result = wait_for_messages(directory)
-            print(json.dumps(result, ensure_ascii=False, indent=2))
-            return SERVER_GONE_EXIT_STATUS if result["status"] == "gone" else 0
+            return print_wait_result(wait_for_messages(directory))
         write_reply(directory, args.id, Path(args.file).read_text(encoding="utf-8"))
         print(f"replied to {args.id}")
     except (ValueError, OSError) as error:

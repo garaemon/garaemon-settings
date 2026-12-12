@@ -1,0 +1,650 @@
+<!-- scripts/review_server.py fills this template once, with the diff that
+     diff_table.py renders, and the page polls /state for the review, the
+     conversation, and the draft. Every text from the repository is set with
+     textContent; only the *_html fields, which the server renders from
+     markdown and escapes, go through innerHTML. -->
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review session</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light dark;
+  --surface: #fcfcfb;
+  --surface-2: #f1f0ec;
+  --text: #0b0b0b;
+  --text-2: #5d5d58;
+  --line: #d9d8d2;
+  --accent: #1f5fbf;
+  --accent-text: #ffffff;
+  --border: #d9d8d2;
+  --text-3: #8a8a85;
+  --focus: #1f5fbf;
+  --add-bg: #e6f4ea;
+  --add-fg: #1a7f37;
+  --delete-bg: #fbe9e9;
+  --delete-fg: #c62828;
+  --note-line: #c99a00;
+  --finding: #fff8e1;
+  --danger: #b3261e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #1a1a19;
+    --surface-2: #262625;
+    --text: #ececea;
+    --text-2: #a4a49f;
+    --line: #3a3a38;
+    --accent: #6ea0ec;
+    --accent-text: #0b0b0b;
+    --border: #3a3a38;
+    --text-3: #6f6f6a;
+    --focus: #6ea0ec;
+    --add-bg: #1f3326;
+    --add-fg: #5fcf7a;
+    --delete-bg: #3a2222;
+    --delete-fg: #f08a8a;
+    --note-line: #d9a400;
+    --finding: #33301f;
+    --danger: #f2b8b5;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--surface); color: var(--text); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+code, pre, table.diff { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+code { padding: 0.1em 0.3em; border-radius: 4px; background: var(--surface-2); }
+pre { padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); overflow-x: auto; }
+pre code { padding: 0; background: none; }
+a { color: var(--accent); }
+header {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
+  padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--surface-2);
+}
+header h1 { margin: 0; font-size: 1.1em; }
+header .meta { color: var(--text-2); }
+header .spacer { flex: 1; }
+#status { color: var(--text-2); }
+.button {
+  padding: 4px 12px; border: 1px solid var(--accent); border-radius: 6px;
+  background: var(--accent); color: var(--accent-text); font: inherit; cursor: pointer;
+}
+.button.secondary { border-color: var(--line); background: var(--surface); color: var(--text); }
+.button:disabled { opacity: 0.45; cursor: default; }
+.link-button { margin-left: 8px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 0.85em; cursor: pointer; }
+.layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: calc(100vh - 50px); }
+nav { position: sticky; top: 50px; align-self: start; max-height: calc(100vh - 50px); overflow-y: auto; border-right: 1px solid var(--line); padding: 12px; }
+nav .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+nav .tabs button { flex: 1; padding: 4px 0; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+nav .tabs button.active { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.finding-link { display: block; padding: 6px 8px; border-radius: 6px; color: var(--text); text-decoration: none; }
+.finding-link:hover { background: var(--surface-2); }
+.finding-link .where { display: block; color: var(--text-2); font-size: 0.85em; overflow-wrap: anywhere; }
+.badge { display: inline-block; min-width: 1.5em; margin-left: 4px; padding: 0 0.4em; border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: 0.8em; text-align: center; }
+main { padding: 16px 20px 80px; min-width: 0; }
+section.box { margin: 0 0 20px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; }
+section.box h2 { margin: 0 0 8px; font-size: 1em; }
+.file { margin: 0 0 20px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.file-header { display: flex; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--surface-2); font-weight: 600; overflow-wrap: anywhere; }
+.file-header .delta { color: var(--text-2); font-weight: 400; }
+.view-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.view-toggle button { padding: 3px 10px; border: 0; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.view-toggle button.active { background: var(--accent); color: var(--accent-text); }
+${diff_css}
+/* GitHub anchors every draft comment on the head side, so only head-side
+   line numbers open a comment box. */
+table.diff.unified tr.line[data-new] > td:nth-child(3), table.diff.split td.half.new > .num { cursor: pointer; }
+table.diff.unified tr.line[data-new] > td:nth-child(3):hover, table.diff.split td.half.new > .num:hover { color: var(--accent); text-decoration: underline; }
+/* Cards sit inside the code table but read as prose. */
+table.diff tr.attached > td { font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; white-space: normal; padding: 8px 12px; background: var(--surface); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.card { margin: 0 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.card.finding { border-left: 4px solid #d29922; }
+.card-head { padding: 8px 12px; background: var(--finding); border-radius: 8px 8px 0 0; font-weight: 600; }
+.card-head .where { display: block; color: var(--text-2); font-size: 0.85em; font-weight: 400; }
+.card-body { padding: 4px 12px; }
+.card.focus { outline: 2px solid var(--accent); }
+.thread:empty { display: none; }
+.thread { padding: 0 12px; }
+.message { margin: 8px 0 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); }
+.message .who { margin: 0 0 4px; color: var(--text-2); font-size: 0.85em; font-weight: 600; }
+.message .text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.message .reply { margin-top: 8px; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--surface); }
+.message .reply > :first-child { margin-top: 0; }
+.message .reply > :last-child { margin-bottom: 0; }
+.message .state { margin: 6px 0 0; color: var(--text-2); font-size: 0.85em; }
+.compose { display: flex; gap: 8px; align-items: flex-end; padding: 8px 12px 10px; }
+.compose textarea { flex: 1; min-height: 2.6em; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; resize: vertical; }
+.draft-comment { margin: 0 0 14px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.draft-comment .file-header { font-size: 0.9em; }
+.draft-comment .body { padding: 4px 12px; }
+.error { color: var(--danger); }
+.notice { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 8px; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body class="wrap-lines">
+<header>
+<h1 id="title">Review session</h1>
+<span class="meta" id="meta"></span>
+<span class="spacer"></span>
+<span id="status"></span>
+<span class="view-toggle" role="group" aria-label="Diff layout">
+<button type="button" id="view-split">Split</button>
+<button type="button" id="view-unified">Unified</button>
+</span>
+<button type="button" class="button" id="send-comments" disabled>Send comments</button>
+<button type="button" class="button secondary" id="request-draft" disabled>Ask Claude for the PR draft</button>
+</header>
+<div class="layout">
+<nav>
+<div class="tabs">
+<button type="button" id="tab-review" class="active">Findings</button>
+<button type="button" id="tab-draft">PR draft<span class="badge" id="draft-badge" hidden>new</span></button>
+</div>
+<div id="finding-list"></div>
+</nav>
+<main>
+<p class="notice" id="server-gone" hidden>The local server has stopped. The page still shows the review, but nothing you type reaches Claude.</p>
+<div id="review-view">
+<p class="error" id="review-error" hidden></p>
+<section class="box" id="overall">
+<h2>Whole review</h2>
+<div id="overall-body"></div>
+<div id="general-findings"></div>
+<div class="thread" id="general-thread"></div>
+</section>
+<div id="files">
+${file_sections}
+</div>
+</div>
+<div id="draft-view" hidden></div>
+</main>
+</div>
+${conversation_script}
+<script>
+/* global postJson */
+(function () {
+  "use strict";
+  const POLL_MILLISECONDS = 2500;
+  // The branch-review skill removes a finding when a comment says exactly this.
+  const DROP_FINDING_TEXT = "Drop this finding.";
+  const DRAFT_REQUEST_TEXT = "Write the pull request review draft.";
+
+  const session = {
+    isAlive: true, state: null, lastStateText: null, pollTimer: null,
+    isDraftRequested: false, requestedDraftVersion: null, seenDraftVersion: null,
+    openComposeKey: null, viewMode: readViewMode(),
+  };
+
+  function readViewMode() {
+    try {
+      return window.localStorage.getItem("review-session-view") === "unified" ? "unified" : "split";
+    } catch {
+      // A browser that blocks storage falls back to the default layout.
+      return "split";
+    }
+  }
+
+  function setViewMode(mode) {
+    session.viewMode = mode;
+    try { window.localStorage.setItem("review-session-view", mode); } catch { /* storage blocked */ }
+    findById("view-split").classList.toggle("active", mode === "split");
+    findById("view-unified").classList.toggle("active", mode === "unified");
+    findById("files").classList.toggle("split-on", mode === "split");
+    if (session.state) { renderReview(); }
+  }
+
+  function findById(id) { return document.getElementById(id); }
+
+  function createElement(tag, className, text) {
+    const element = document.createElement(tag);
+    if (className) { element.className = className; }
+    if (text !== undefined && text !== null) { element.textContent = text; }
+    return element;
+  }
+
+  function setHtml(element, html) {
+    // The server renders *_html from markdown and escapes everything else.
+    element.innerHTML = html;
+  }
+
+  function reportFailure(error) {
+    if (!error.isRefused) {
+      reportServerGone();
+      return;
+    }
+    window.alert("Not done: " + error.message);
+    refreshState();
+  }
+
+  function describeLocation(path, line) {
+    if (!path) { return "whole review"; }
+    return line ? path + ":" + line : path;
+  }
+
+  function listMessages() { return session.state ? session.state.messages : []; }
+
+  function listFindings() {
+    const review = session.state && session.state.review;
+    return review && review.findings ? review.findings : [];
+  }
+
+  function countPending() {
+    return listMessages().filter(function (message) { return message.pending; }).length;
+  }
+
+  function countAwaitingReply() {
+    return listMessages().filter(function (message) { return !message.pending && message.reply_html === null; }).length;
+  }
+
+  // Comments carry a finding id, a path and line, or neither. A comment on a
+  // finding that Claude removed joins the thread on the whole review.
+  function selectThreadKey(message) {
+    const findingIds = listFindings().map(function (finding) { return finding.id; });
+    if (message.finding && findingIds.indexOf(message.finding) !== -1) { return "finding:" + message.finding; }
+    if (!message.finding && message.path && message.line) { return "line:" + message.path + ":" + message.line; }
+    return "general";
+  }
+
+  function buildReplyElement(message) {
+    if (message.reply_html !== null) {
+      const reply = createElement("div", "reply");
+      setHtml(reply, message.reply_html);
+      return reply;
+    }
+    const text = !session.isAlive ? "No reply: the local server has stopped."
+      : message.pending ? "Sent when you click “Send comments”." : "Waiting for Claude…";
+    return createElement("p", "state", text);
+  }
+
+  function buildMessageElement(message, isOffTarget) {
+    const element = createElement("div", "message");
+    let label = message.pending ? "Your comment (not sent yet)" : "Your comment";
+    if (isOffTarget && message.finding) { label += " on removed finding " + message.finding; }
+    const who = createElement("p", "who", label);
+    if (message.pending && session.isAlive) {
+      const remove = createElement("button", "link-button", "Delete");
+      remove.type = "button";
+      remove.addEventListener("click", function () {
+        postJson("/retract", { id: message.id }).then(refreshState).catch(reportFailure);
+      });
+      who.appendChild(remove);
+    }
+    element.appendChild(who);
+    element.appendChild(createElement("p", "text", message.text));
+    element.appendChild(buildReplyElement(message));
+    return element;
+  }
+
+  function fillThread(threadElement, key) {
+    threadElement.textContent = "";
+    listMessages().forEach(function (message) {
+      if (selectThreadKey(message) === key) {
+        threadElement.appendChild(buildMessageElement(message, key === "general"));
+      }
+    });
+  }
+
+  // target names what a comment is about: {finding, path, line}.
+  function buildCompose(target, placeholder, canDrop) {
+    const compose = createElement("div", "compose");
+    const textarea = createElement("textarea");
+    textarea.placeholder = placeholder;
+    textarea.setAttribute("aria-label", placeholder);
+    const send = createElement("button", "button", "Comment");
+    send.type = "button";
+    compose.appendChild(textarea);
+    compose.appendChild(send);
+    function sendComment(text) {
+      if (!text || !session.isAlive) { return; }
+      postJson("/messages", {
+        kind: "comment", text: text, finding: target.finding || null,
+        path: target.path || null, line: target.line || null,
+      }).then(function () {
+        if (text === textarea.value.trim()) { textarea.value = ""; }
+        refreshState();
+      }).catch(reportFailure);
+    }
+    send.addEventListener("click", function () { sendComment(textarea.value.trim()); });
+    textarea.addEventListener("keydown", function (event) {
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { sendComment(textarea.value.trim()); }
+    });
+    if (canDrop) {
+      const drop = createElement("button", "button secondary", "Drop");
+      drop.type = "button";
+      drop.title = "Ask Claude to remove this finding from the review";
+      drop.addEventListener("click", function () { sendComment(DROP_FINDING_TEXT); });
+      compose.appendChild(drop);
+    }
+    return compose;
+  }
+
+  function buildFindingCard(finding) {
+    const card = createElement("div", "card finding");
+    card.id = "finding-" + finding.id;
+    const head = createElement("div", "card-head", finding.id + ". " + finding.title);
+    head.appendChild(createElement("span", "where", finding.category + " · " + describeLocation(finding.path, finding.line)));
+    const body = createElement("div", "card-body");
+    setHtml(body, finding.body_html);
+    const thread = createElement("div", "thread");
+    fillThread(thread, "finding:" + finding.id);
+    card.appendChild(head);
+    card.appendChild(body);
+    card.appendChild(thread);
+    card.appendChild(buildCompose({ finding: finding.id, path: finding.path, line: finding.line }, "Reply to Claude about " + finding.id, true));
+    return card;
+  }
+
+  function buildLineThreadCard(path, line) {
+    const key = "line:" + path + ":" + line;
+    const card = createElement("div", "card");
+    card.appendChild(createElement("div", "card-head", "Your comment on " + path + ":" + line));
+    const thread = createElement("div", "thread");
+    fillThread(thread, key);
+    card.appendChild(thread);
+    card.appendChild(buildCompose({ path: path, line: line }, "Comment on " + path + ":" + line, false));
+    return card;
+  }
+
+  function listFileSections() {
+    return Array.prototype.slice.call(document.querySelectorAll("#files section.file"));
+  }
+
+  // A block that only adds or only deletes keeps its unified table in split view.
+  function findShownTable(section) {
+    const scroll = section.querySelector(".scroll");
+    if (!scroll) { return null; }
+    const isSplit = session.viewMode === "split" && !scroll.classList.contains("one-sided");
+    return scroll.querySelector(isSplit ? "table.split" : "table.unified");
+  }
+
+  function findHeadRow(table, line) {
+    const holder = table.querySelector('[data-new="' + line + '"]');
+    return holder ? holder.closest("tr") : null;
+  }
+
+  function attachBelow(row, content) {
+    let anchor = row;
+    while (anchor.nextElementSibling && anchor.nextElementSibling.classList.contains("attached")) {
+      anchor = anchor.nextElementSibling;
+    }
+    const attached = createElement("tr", "attached");
+    const cell = createElement("td");
+    // A unified row has six cells, a split row two halves.
+    cell.colSpan = row.closest("table").classList.contains("split") ? 2 : 6;
+    cell.appendChild(content);
+    attached.appendChild(cell);
+    anchor.after(attached);
+  }
+
+  function clearAttachments() {
+    document.querySelectorAll("#files tr.attached").forEach(function (row) { row.remove(); });
+    document.querySelectorAll("#files .outside").forEach(function (box) { box.textContent = ""; });
+  }
+
+  function listLineCommentKeys(path) {
+    const keys = {};
+    listMessages().forEach(function (message) {
+      const key = selectThreadKey(message);
+      if (key.indexOf("line:" + path + ":") === 0) { keys[key] = true; }
+    });
+    if (session.openComposeKey && session.openComposeKey.indexOf("line:" + path + ":") === 0) {
+      keys[session.openComposeKey] = true;
+    }
+    return keys;
+  }
+
+  // A finding on a line outside the diff is listed above its file.
+  function attachToFile(section, findings) {
+    const path = section.getAttribute("data-path");
+    const table = findShownTable(section);
+    findings.forEach(function (finding) {
+      const row = table && finding.line ? findHeadRow(table, finding.line) : null;
+      if (row) {
+        attachBelow(row, buildFindingCard(finding));
+      } else {
+        section.querySelector(".outside").appendChild(buildFindingCard(finding));
+      }
+    });
+    Object.keys(listLineCommentKeys(path)).forEach(function (key) {
+      const line = Number(key.slice(("line:" + path + ":").length));
+      const row = table ? findHeadRow(table, line) : null;
+      if (row) { attachBelow(row, buildLineThreadCard(path, line)); }
+    });
+  }
+
+  function findCommentTarget(element) {
+    const number = element.closest("table.diff.unified tr.line[data-new] > td:nth-child(3), table.diff.split td.half.new > .num");
+    if (!number) { return null; }
+    return {
+      path: number.closest("section.file").getAttribute("data-path"),
+      line: Number(number.closest("[data-new]").getAttribute("data-new")),
+    };
+  }
+
+  function renderReview() {
+    const review = session.state.review;
+    findById("review-error").hidden = !review.error;
+    findById("review-error").textContent = review.error || "";
+    if (review.error) { return; }
+    const keepScroll = window.scrollY;
+    findById("title").textContent = review.title;
+    document.title = review.title;
+    setHtml(findById("overall-body"), review.overall_html || "");
+    const filePaths = listFileSections().map(function (section) { return section.getAttribute("data-path"); });
+    const general = findById("general-findings");
+    general.textContent = "";
+    review.findings.forEach(function (finding) {
+      if (!finding.path || filePaths.indexOf(finding.path) === -1) { general.appendChild(buildFindingCard(finding)); }
+    });
+    fillThread(findById("general-thread"), "general");
+    const overall = findById("overall");
+    const oldCompose = overall.querySelector(":scope > .compose");
+    if (!oldCompose) { overall.appendChild(buildCompose({}, "Comment on the whole review, or ask Claude to look at something it missed", false)); }
+    clearAttachments();
+    listFileSections().forEach(function (section) {
+      const path = section.getAttribute("data-path");
+      attachToFile(section, review.findings.filter(function (finding) { return finding.path === path; }));
+    });
+    renderFindingList(review);
+    window.scrollTo(0, keepScroll);
+  }
+
+  function renderFindingList(review) {
+    const list = findById("finding-list");
+    list.textContent = "";
+    review.findings.forEach(function (finding) {
+      const link = createElement("a", "finding-link", finding.id + ". " + finding.title);
+      link.href = "#finding-" + finding.id;
+      const count = listMessages().filter(function (message) { return message.finding === finding.id; }).length;
+      if (count) { link.appendChild(createElement("span", "badge", String(count))); }
+      link.appendChild(createElement("span", "where", describeLocation(finding.path, finding.line)));
+      link.addEventListener("click", function () { showView("review"); });
+      list.appendChild(link);
+    });
+    if (!review.findings.length) { list.appendChild(createElement("p", "meta", "No findings left.")); }
+  }
+
+  function cloneExcerptRows(path, line) {
+    const section = listFileSections().filter(function (candidate) { return candidate.getAttribute("data-path") === path; })[0];
+    if (!section) { return []; }
+    return Array.prototype.slice.call(section.querySelectorAll("table.unified tr.line[data-new]")).filter(function (row) {
+      const number = Number(row.getAttribute("data-new"));
+      return number >= line - 3 && number <= line;
+    }).map(function (row) { return row.cloneNode(true); });
+  }
+
+  function buildDraftComment(comment) {
+    const box = createElement("div", "draft-comment");
+    box.appendChild(createElement("div", "file-header", comment.path + ":" + comment.line));
+    const excerpt = cloneExcerptRows(comment.path, comment.line);
+    if (excerpt.length) {
+      const table = createElement("table", "diff unified");
+      excerpt.forEach(function (row) { table.appendChild(row); });
+      box.appendChild(table);
+    }
+    const body = createElement("div", "body");
+    setHtml(body, comment.body_html);
+    box.appendChild(body);
+    return box;
+  }
+
+  function buildPublishBox(draft) {
+    const box = createElement("section", "box");
+    const published = session.state.published;
+    if (published) {
+      box.appendChild(createElement("h2", "", "Pending review created on GitHub"));
+      const text = createElement("p", "", "Only you can see it. Open it on GitHub, read it there, and click “Submit review” to publish it. ");
+      const link = createElement("a", "", "Open the pending review");
+      link.href = published.url;
+      link.target = "_blank";
+      link.rel = "noopener";
+      text.appendChild(link);
+      box.appendChild(text);
+      return box;
+    }
+    box.appendChild(createElement("h2", "", "Create the pending review"));
+    const pullRequest = session.state.pull_request;
+    const reason = !pullRequest ? "This branch has no pull request, so there is nowhere to create the review."
+      : draft.error ? "Fix the draft first."
+      : countPending() ? "Send or delete your unsent comments first."
+      : "";
+    box.appendChild(createElement("p", "", reason || "The comments above go to " + pullRequest.repository + "#" + pullRequest.number +
+      " as a pending review. Nobody else sees them until you submit the review on GitHub."));
+    const button = createElement("button", "button", "Create pending review on GitHub");
+    button.type = "button";
+    button.disabled = Boolean(reason) || !session.isAlive;
+    button.addEventListener("click", function () {
+      button.disabled = true;
+      button.textContent = "Creating…";
+      postJson("/publish", { draft_version: draft.version }).then(refreshState).catch(function (error) {
+        button.textContent = "Create pending review on GitHub";
+        reportFailure(error);
+      });
+    });
+    box.appendChild(button);
+    return box;
+  }
+
+  function renderDraft() {
+    const view = findById("draft-view");
+    view.textContent = "";
+    const draft = session.state.draft;
+    if (!draft) {
+      view.appendChild(createElement("p", "meta", session.isDraftRequested ? "Claude is writing the draft…"
+        : "No draft yet. When the findings look right, click “Ask Claude for the PR draft”."));
+      return;
+    }
+    if (draft.error) {
+      view.appendChild(createElement("p", "error", "The draft cannot be used: " + draft.error));
+    } else {
+      const body = createElement("section", "box");
+      body.appendChild(createElement("h2", "", "Review summary"));
+      const bodyHtml = createElement("div");
+      setHtml(bodyHtml, draft.body_html || "<p>(empty)</p>");
+      body.appendChild(bodyHtml);
+      view.appendChild(body);
+      draft.comments.forEach(function (comment) { view.appendChild(buildDraftComment(comment)); });
+      const note = createElement("p", "meta", "To change the draft, comment on the findings or the whole review in the Findings tab, send the comments, and ask for the draft again.");
+      view.appendChild(note);
+    }
+    view.appendChild(buildPublishBox(draft));
+  }
+
+  function showView(name) {
+    findById("review-view").hidden = name !== "review";
+    findById("draft-view").hidden = name !== "draft";
+    findById("tab-review").classList.toggle("active", name === "review");
+    findById("tab-draft").classList.toggle("active", name === "draft");
+    if (name === "draft") {
+      findById("draft-badge").hidden = true;
+      session.seenDraftVersion = session.state && session.state.draft ? session.state.draft.version : null;
+    }
+  }
+
+  function updateHeader() {
+    const pending = countPending();
+    const sendButton = findById("send-comments");
+    sendButton.textContent = pending ? "Send " + pending + (pending === 1 ? " comment" : " comments") : "Send comments";
+    sendButton.disabled = !session.isAlive || pending === 0;
+    const draftButton = findById("request-draft");
+    draftButton.disabled = !session.isAlive || pending > 0 || session.isDraftRequested || Boolean(session.state.published);
+    draftButton.title = pending ? "Send your comments first" : "";
+    const draft = session.state.draft;
+    if (session.isDraftRequested && draft && draft.version !== session.requestedDraftVersion) {
+      session.isDraftRequested = false;
+      showView("draft");
+    }
+    findById("draft-badge").hidden = !draft || draft.version === session.seenDraftVersion || !findById("draft-view").hidden;
+    const awaiting = countAwaitingReply();
+    findById("status").textContent = !session.isAlive ? "Server stopped"
+      : session.state.published ? "Pending review created"
+      : session.isDraftRequested ? "Claude is writing the draft…"
+      : awaiting ? "Claude is answering " + awaiting + (awaiting === 1 ? " comment…" : " comments…")
+      : "";
+  }
+
+  function render() {
+    const review = session.state.review;
+    findById("meta").textContent = [review.branch, review.range].filter(Boolean).join(" · ");
+    renderReview();
+    renderDraft();
+    updateHeader();
+  }
+
+  function refreshState() {
+    if (!session.isAlive) { return; }
+    fetch("/state").then(function (response) { return response.ok ? response.text() : null; }).then(function (text) {
+      if (text === null || text === session.lastStateText) { return; }
+      session.lastStateText = text;
+      session.state = JSON.parse(text);
+      const focused = document.activeElement;
+      // Re-rendering would drop a half-written comment, so wait while one is typed.
+      if (focused && focused.tagName === "TEXTAREA" && focused.value.trim()) {
+        session.lastStateText = null;
+        return;
+      }
+      render();
+    }).catch(reportServerGone);
+  }
+
+  function reportServerGone() {
+    if (!session.isAlive) { return; }
+    session.isAlive = false;
+    window.clearInterval(session.pollTimer);
+    findById("server-gone").hidden = false;
+    if (session.state) { render(); }
+  }
+
+  findById("send-comments").addEventListener("click", function () {
+    postJson("/finish", {}).then(refreshState).catch(reportFailure);
+  });
+  findById("request-draft").addEventListener("click", function () {
+    postJson("/messages", { kind: "draft_request", text: DRAFT_REQUEST_TEXT }).then(function () {
+      session.isDraftRequested = true;
+      session.requestedDraftVersion = session.state.draft ? session.state.draft.version : null;
+      showView("draft");
+      render();
+    }).catch(reportFailure);
+  });
+  findById("view-split").addEventListener("click", function () { setViewMode("split"); });
+  findById("view-unified").addEventListener("click", function () { setViewMode("unified"); });
+  setViewMode(session.viewMode);
+  findById("tab-review").addEventListener("click", function () { showView("review"); });
+  findById("tab-draft").addEventListener("click", function () { showView("draft"); });
+
+  findById("files").addEventListener("click", function (event) {
+    const target = findCommentTarget(event.target);
+    if (!target || !session.isAlive) { return; }
+    session.openComposeKey = "line:" + target.path + ":" + target.line;
+    renderReview();
+  });
+  session.pollTimer = window.setInterval(refreshState, POLL_MILLISECONDS);
+  refreshState();
+})();
+</script>
+</body>
+</html>
