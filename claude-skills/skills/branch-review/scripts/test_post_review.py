@@ -8,8 +8,7 @@ from __future__ import annotations
 import json
 import unittest
 from collections.abc import Sequence
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import asdict, dataclass, field
 
 from post_review import (
     DraftComment,
@@ -19,8 +18,9 @@ from post_review import (
     parse_draft_review,
     validate_anchors,
 )
+from json_value import JsonObject
 
-DRAFT_PAYLOAD: dict[str, Any] = {
+DRAFT_PAYLOAD: JsonObject = {
     "body": "Overall notes.",
     "comments": [{"path": "app.py", "line": 3, "body": "### 2-1. Validate input"}],
 }
@@ -30,7 +30,7 @@ DRAFT_PAYLOAD: dict[str, Any] = {
 class FakeGh:
     """Stands in for run_gh_command and records each call."""
 
-    response: dict[str, Any]
+    response: JsonObject
     calls: list[tuple[list[str], str | None]] = field(default_factory=list)
 
     def __call__(self, args: Sequence[str], input_text: str | None = None) -> str:
@@ -38,7 +38,7 @@ class FakeGh:
         return json.dumps(self.response)
 
 
-PENDING_RESPONSE = {"state": "PENDING", "html_url": "https://example/pull/12#review-1"}
+PENDING_RESPONSE: JsonObject = {"state": "PENDING", "html_url": "https://example/pull/12#review-1"}
 
 
 class ParseDraftReviewTest(unittest.TestCase):
@@ -63,12 +63,12 @@ class BuildPayloadTest(unittest.TestCase):
     def test_should_leave_out_the_event_so_github_keeps_the_review_pending(self) -> None:
         payload = build_pending_review_payload(parse_draft_review(DRAFT_PAYLOAD))
 
-        self.assertNotIn("event", payload)
+        self.assertNotIn("event", asdict(payload))
 
     def test_should_anchor_every_comment_on_the_head_side(self) -> None:
         payload = build_pending_review_payload(parse_draft_review(DRAFT_PAYLOAD))
 
-        self.assertEqual(payload["comments"][0]["side"], "RIGHT")
+        self.assertEqual(payload.comments[0].side, "RIGHT")
 
 
 class ValidateAnchorsTest(unittest.TestCase):
@@ -110,7 +110,7 @@ class CreatePendingReviewTest(unittest.TestCase):
         self.assertEqual(review.url, "https://example/pull/12#review-1")
 
     def test_should_report_a_review_that_github_did_not_keep_pending(self) -> None:
-        submitted = {"state": "COMMENTED", "html_url": "https://example/pull/12#review-2"}
+        submitted: JsonObject = {"state": "COMMENTED", "html_url": "https://example/pull/12#review-2"}
 
         with self.assertRaisesRegex(RuntimeError, "COMMENTED"):
             create_pending_review("octo/repo", 12, self.draft, run_gh=FakeGh(submitted))

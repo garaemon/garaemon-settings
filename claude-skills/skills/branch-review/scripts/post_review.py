@@ -39,10 +39,11 @@ import argparse
 import json
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import asdict, dataclass
+from typing import Literal
 
 from commands import run_gh_command
+from json_value import JsonValue, read_optional_text, require_object
 from list_commentable_lines import (
     build_commentable_index,
     fetch_pull_request_files,
@@ -80,7 +81,29 @@ class PendingReview:
     comment_count: int
 
 
-def parse_draft_comment(payload: Any) -> DraftComment:
+@dataclass(frozen=True)
+class ReviewCommentRequest:
+    """One inline comment of the request; side RIGHT anchors it on the head."""
+
+    path: str
+    line: int
+    body: str
+    side: Literal["RIGHT"] = "RIGHT"
+
+
+@dataclass(frozen=True)
+class PendingReviewRequest:
+    """The request body that creates a review.
+
+    The record has no "event" field: GitHub keeps a review pending exactly
+    when the request carries none.
+    """
+
+    body: str
+    comments: tuple[ReviewCommentRequest, ...]
+
+
+def parse_draft_comment(payload: JsonValue) -> DraftComment:
     """Return one draft comment; raise ValueError when a field is missing or ill-typed."""
     if not isinstance(payload, dict):
         raise ValueError(f"a comment must be an object, got {payload!r}")
@@ -94,7 +117,7 @@ def parse_draft_comment(payload: Any) -> DraftComment:
     return DraftComment(path=path, line=line, body=body)
 
 
-def parse_draft_review(payload: Any) -> DraftReview:
+def parse_draft_review(payload: JsonValue) -> DraftReview:
     """Return the draft review; raise ValueError when it is malformed or names an event."""
     if not isinstance(payload, dict):
         raise ValueError("the draft must be a JSON object")
@@ -121,18 +144,15 @@ def load_draft_review(draft_path: str) -> DraftReview:
             raise ValueError(f"{draft_path} is not JSON: {error}") from error
 
 
-def build_pending_review_payload(draft: DraftReview) -> dict[str, Any]:
-    """Return the request body that creates the draft as a pending review.
-
-    GitHub keeps a review pending exactly when the request carries no "event".
-    """
-    return {
-        "body": draft.body,
-        "comments": [
-            {"path": comment.path, "line": comment.line, "side": "RIGHT", "body": comment.body}
+def build_pending_review_payload(draft: DraftReview) -> PendingReviewRequest:
+    """Return the request body that creates the draft as a pending review."""
+    return PendingReviewRequest(
+        body=draft.body,
+        comments=tuple(
+            ReviewCommentRequest(path=comment.path, line=comment.line, body=comment.body)
             for comment in draft.comments
-        ],
-    }
+        ),
+    )
 
 
 def validate_anchors(draft: DraftReview, index: Mapping[str, set[int]]) -> list[str]:
@@ -172,18 +192,16 @@ def create_pending_review(
     payload = build_pending_review_payload(draft)
     output = run_gh(
         ["gh", "api", "-X", "POST", f"repos/{repository}/pulls/{pr_number}/reviews", "--input", "-"],
-        input_text=json.dumps(payload),
+        input_text=json.dumps(asdict(payload)),
     )
     try:
-        review = json.loads(output)
-    except json.JSONDecodeError as error:
-        raise RuntimeError(f"GitHub answered with something other than JSON: {error}") from error
-    if review.get("state") != PENDING_STATE:
-        raise RuntimeError(
-            f"GitHub reports the review as {review.get('state')!r}, not {PENDING_STATE}: "
-            f"{review.get('html_url')}"
-        )
-    return PendingReview(url=review["html_url"], comment_count=len(draft.comments))
+        review = require_object(json.loads(output), "GitHub's answer")
+        state, url = read_optional_text(review, "state"), read_optional_text(review, "html_url")
+    except (json.JSONDecodeError, ValueError) as error:
+        raise RuntimeError(f"GitHub answered with something other than a review: {error}") from error
+    if state != PENDING_STATE or url is None:
+        raise RuntimeError(f"GitHub reports the review as {state!r}, not {PENDING_STATE}: {url}")
+    return PendingReview(url=url, comment_count=len(draft.comments))
 
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
