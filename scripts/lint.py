@@ -46,6 +46,11 @@ class PythonTool:
 MARKDOWNLINT_CLI2_VERSION = "0.23.2"
 RUFF = PythonTool(package="ruff", version="0.17.6")
 YAMLLINT = PythonTool(package="yamllint", version="1.38.0")
+# The tests import pytest, so pyright runs where it can resolve that import.
+PYTEST_VERSION = "9.2.0"
+PYRIGHT = PythonTool(
+    package="pyright", version="1.1.414", uvx_options=("--with", f"pytest=={PYTEST_VERSION}")
+)
 # ansible-core supports Python up to 3.14, and ansible-lint fails on 3.15 with
 # "module 'dataclasses' has no attribute '_is_type'".
 ANSIBLE_LINT = PythonTool(
@@ -133,7 +138,7 @@ def run_lint_target(target: LintTarget) -> bool:
         case LintTarget.YAML:
             return run_python_tool_on_files(YAMLLINT, [], ["*.yml", "*.yaml"])
         case LintTarget.PYTHON:
-            return run_python_tool_on_files(RUFF, ["check"], ["*.py"])
+            return lint_python()
         case LintTarget.ANSIBLE:
             return lint_ansible()
         case LintTarget.WHITESPACE:
@@ -201,6 +206,21 @@ def lint_whitespace() -> bool:
     if grep_result.returncode == 0:
         print("error: trailing whitespace found", file=sys.stderr)
     return False
+
+
+def lint_python() -> bool:
+    """Run ruff, then the pyright type check even when ruff fails.
+
+    Skill templates are left out of the type check: they import modules of
+    the project they scaffold, which this repository never installs.
+    """
+    if not require_command("uvx"):
+        return False
+    python_files = list_git_files(["*.py"])
+    ruff_passed = run_command(build_uvx_command(RUFF, ["check", *python_files]))
+    type_checked_files = [path for path in python_files if not is_template_path(path)]
+    pyright_passed = run_command(build_uvx_command(PYRIGHT, type_checked_files))
+    return ruff_passed and pyright_passed
 
 
 def run_python_tool_on_files(

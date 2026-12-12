@@ -74,6 +74,7 @@ jobs:
             python:
               - '**/*.py'
               - 'ruff.toml'
+              - 'pyrightconfig.json'
               - 'scripts/lint.py'
               - '.github/workflows/lint.yml'
             ansible:
@@ -146,7 +147,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
-      - name: Run ruff
+      - name: Run ruff and pyright
         run: scripts/lint.py python
       # Test on the oldest Python that the lint script declares it supports.
       - name: Test the lint script
