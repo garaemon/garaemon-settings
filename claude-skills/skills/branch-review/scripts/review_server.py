@@ -1,0 +1,507 @@
+#!/usr/bin/env python3
+"""Serve a review session: the findings next to the diff, a conversation, and a draft.
+
+The user reads Claude's findings beside the code they are about, comments on
+a finding or on any line of the diff, and sends a round of comments to
+Claude. Claude answers each comment and edits review.json. When the user is
+satisfied, they ask Claude to write the pull request review as a draft, read
+it on the page, and click "Create pending review on GitHub". The server, not
+Claude, creates the review, and only as a pending review: nobody else sees it
+until the user submits it on GitHub.
+
+    review_server.py serve DIR --review review.json --base B --head H --open
+        Serve the session on 127.0.0.1 until the page has been closed for a
+        while, so start it in the background. --pr names the pull request
+        when the current branch does not have one.
+
+    review_server.py wait DIR
+        Block until the user sends something; print it as JSON. Comments
+        arrive when the user finishes a round. A "draft_request" (write the
+        draft now) and a "published" record (the pending review exists; its
+        text is the URL) arrive at once.
+
+    review_server.py reply DIR --id m3 --file reply.md
+        Attach a markdown reply to comment m3.
+
+    review_server.py check-draft DIR
+        Check DIR/draft.json against the pull request diff, as the button
+        will, without creating anything.
+
+Claude writes the draft to DIR/draft.json in the shape post_review.py reads.
+The page shows a draft that names an "event" as an error and offers no way
+to publish it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+from typing import Any
+
+from post_review import (
+    DraftReview,
+    PendingReview,
+    check_draft_against_pull_request,
+    create_pending_review,
+    load_draft_review,
+)
+from list_commentable_lines import resolve_pull_request_target
+from diff_table import DiffLine, TableHunk, decorate_nothing, parse_unified_diff, render_hunked_table
+from render_review import escape_html, load_review, render_markdown_subset, substitute_template
+from render_walkthrough import read_changes, read_shared_parts, resolve_commit, run_git
+from serve_walkthrough import (
+    COMMENT_KIND,
+    DEFAULT_IDLE_TIMEOUT_SECONDS,
+    DRAFT_REQUEST_KIND,
+    FINISH_KIND,
+    LOOPBACK_ADDRESS,
+    PUBLISHED_KIND,
+    REQUEST_READ_TIMEOUT_SECONDS,
+    SERVER_GONE_EXIT_STATUS,
+    WalkthroughServer,
+    answer_safely,
+    append_message,
+    build_thread,
+    describe_post_refusal,
+    is_own_host,
+    parse_posted_message,
+    read_json_body,
+    retract_comment,
+    run_until_idle,
+    send_body,
+    send_json,
+    wait_for_messages,
+    write_reply,
+)
+
+__all__ = ["DRAFT_REQUEST_KIND", "PUBLISHED_KIND"]
+
+DRAFT_NAME = "draft.json"
+PUBLISHED_NAME = "published.json"
+SESSION_NAME = "session.json"
+PAGE_TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "templates" / "review_session.html"
+PAGE_KINDS = (COMMENT_KIND, DRAFT_REQUEST_KIND)
+# Three lines around each change, as GitHub shows; a finding outside them is
+# listed above its file instead.
+DIFF_CONTEXT_LINES = 3
+
+
+@dataclass(frozen=True)
+class PullRequestTarget:
+    """The pull request a pending review goes to."""
+
+    repository: str
+    number: int
+
+
+@dataclass(frozen=True)
+class SessionInfo:
+    """What the session reviews; pull_request is None when the branch has none."""
+
+    review_path: Path
+    base: str
+    head: str
+    pull_request: PullRequestTarget | None
+
+
+@dataclass(frozen=True)
+class DiffFile:
+    """One changed file and its diff lines; lines is empty for a binary file."""
+
+    path: str
+    status: str
+    additions: int
+    deletions: int
+    is_binary: bool
+    lines: tuple[DiffLine, ...]
+
+
+@dataclass(frozen=True)
+class PublishedReview:
+    """The pending review this session created, and the draft it came from."""
+
+    url: str
+    comment_count: int
+    draft_version: str
+
+
+class PublishConflict(ValueError):
+    """The draft cannot be published as asked: missing, changed, or already sent."""
+
+
+Publisher = Callable[[DraftReview], PendingReview]
+
+
+def read_diff_files(working_directory: Path, base: str, head: str) -> tuple[DiffFile, ...]:
+    """Return every file base..head changed, with its hunks.
+
+    Paths are relative to the repository root, as GitHub names them, from
+    whichever directory of the checkout the server starts in.
+    """
+    # git prints root-relative paths but reads a pathspec relative to the
+    # current directory, so every command runs from the root.
+    repository = Path(run_git(working_directory, "rev-parse", "--show-toplevel").strip())
+    base_commit, head_commit = resolve_commit(repository, base), resolve_commit(repository, head)
+    files: list[DiffFile] = []
+    for change in read_changes(repository, base_commit, head_commit):
+        diff_text = "" if change.is_binary else run_git(
+            repository, "diff", f"-U{DIFF_CONTEXT_LINES}", "--no-color", "--no-renames",
+            "--no-ext-diff", base_commit, head_commit, "--", change.path,
+        )
+        files.append(DiffFile(
+            path=change.path, status=change.status, additions=change.additions,
+            deletions=change.deletions, is_binary=change.is_binary,
+            lines=tuple(parse_unified_diff(diff_text)),
+        ))
+    return tuple(files)
+
+
+def group_diff_hunks(lines: Sequence[DiffLine]) -> list[TableHunk]:
+    """Return the lines split into hunks wherever the line numbers jump."""
+    hunks: list[list[int]] = []
+    next_old: int | None = None
+    next_new: int | None = None
+    for index, line in enumerate(lines):
+        continues_old = line.old_line is None or line.old_line == next_old
+        continues_new = line.new_line is None or line.new_line == next_new
+        if not hunks or not (continues_old and continues_new):
+            hunks.append([])
+        hunks[-1].append(index)
+        next_old = line.old_line + 1 if line.old_line is not None else next_old
+        next_new = line.new_line + 1 if line.new_line is not None else next_new
+    return [TableHunk(indexes=tuple(indexes)) for indexes in hunks]
+
+
+def render_file_section(diff_file: DiffFile) -> str:
+    """Return one changed file with its unified and side-by-side tables."""
+    path = escape_html(diff_file.path)
+    header = (
+        f'<div class="file-header">{path}'
+        f'<span class="delta">+{diff_file.additions} &minus;{diff_file.deletions}</span></div>'
+    )
+    body = (
+        '<p class="card-body">Binary file.</p>' if diff_file.is_binary
+        else render_hunked_table(diff_file.lines, group_diff_hunks(diff_file.lines), decorate_nothing)
+    )
+    return f'<section class="file" data-path="{path}">{header}\n<div class="outside"></div>\n{body}\n</section>'
+
+
+def render_session_page(diff_files: Sequence[DiffFile], template_path: Path = PAGE_TEMPLATE_PATH) -> str:
+    """Return the review page with the diff and the shared styles and scripts inlined."""
+    values = {
+        "file_sections": "\n".join(render_file_section(diff_file) for diff_file in diff_files),
+        **read_shared_parts(),
+    }
+    return substitute_template(template_path.read_text(encoding="utf-8"), values)
+
+
+def build_review_view(review_path: Path) -> dict[str, Any]:
+    """Return the review as the page shows it, or {"error": ...} when it does not load."""
+    try:
+        review = load_review(review_path)
+    except (OSError, ValueError) as error:
+        return {"error": f"{review_path}: {error}"}
+    findings = [
+        {
+            "id": finding["id"],
+            "title": finding["title"],
+            "category": category["name"],
+            "path": finding.get("path"),
+            "line": finding.get("line"),
+            "body_html": render_markdown_subset(finding["body"]),
+        }
+        for category in review["categories"]
+        for finding in category["findings"]
+    ]
+    return {
+        "title": review["title"],
+        "branch": review.get("branch"),
+        "range": review.get("range"),
+        "pull_request": review.get("pull_request"),
+        "overall_html": render_markdown_subset(review.get("overall_comments", "")),
+        "findings": findings,
+    }
+
+
+def read_draft_version(directory: Path) -> str:
+    """Return a token that changes whenever Claude rewrites the draft, or "" without one."""
+    draft_path = directory / DRAFT_NAME
+    return str(draft_path.stat().st_mtime_ns) if draft_path.exists() else ""
+
+
+def build_draft_view(directory: Path) -> dict[str, Any] | None:
+    """Return the draft as the page shows it, or None before Claude writes one."""
+    version = read_draft_version(directory)
+    if not version:
+        return None
+    try:
+        draft = load_draft_review(str(directory / DRAFT_NAME))
+    except (OSError, ValueError) as error:
+        return {"version": version, "error": str(error)}
+    return {
+        "version": version,
+        "body_html": render_markdown_subset(draft.body),
+        "comments": [
+            {"path": comment.path, "line": comment.line, "body_html": render_markdown_subset(comment.body)}
+            for comment in draft.comments
+        ],
+    }
+
+
+def read_published(directory: Path) -> PublishedReview | None:
+    """Return the pending review this session created, if any."""
+    published_path = directory / PUBLISHED_NAME
+    if not published_path.exists():
+        return None
+    return PublishedReview(**json.loads(published_path.read_text(encoding="utf-8")))
+
+
+def build_state(directory: Path, session: SessionInfo) -> dict[str, Any]:
+    """Return everything the page polls for: review, conversation, draft and its fate."""
+    published = read_published(directory)
+    return {
+        "review": build_review_view(session.review_path),
+        "messages": build_thread(directory)["messages"],
+        "draft": build_draft_view(directory),
+        "published": asdict(published) if published else None,
+        "pull_request": asdict(session.pull_request) if session.pull_request else None,
+    }
+
+
+def publish_draft(directory: Path, draft_version: str, publisher: Publisher | None) -> PublishedReview:
+    """Create the draft as a pending review, once, and only the version the user read.
+
+    Raises PublishConflict when there is no draft, the draft changed since the
+    page showed it, or the session already published; ValueError when there
+    is no pull request or the draft is malformed; whatever the publisher
+    raises when GitHub refuses.
+    """
+    if read_published(directory) is not None:
+        raise PublishConflict("this session already created its pending review")
+    current_version = read_draft_version(directory)
+    if not current_version:
+        raise PublishConflict("there is no draft yet; ask Claude to write one")
+    if draft_version != current_version:
+        raise PublishConflict("the draft changed since the page showed it; read it again")
+    if publisher is None:
+        raise ValueError("this branch has no pull request to review")
+    pending = publisher(load_draft_review(str(directory / DRAFT_NAME)))
+    published = PublishedReview(url=pending.url, comment_count=pending.comment_count, draft_version=draft_version)
+    (directory / PUBLISHED_NAME).write_text(json.dumps(asdict(published)), encoding="utf-8")
+    append_message(directory, kind=PUBLISHED_KIND, text=pending.url)
+    return published
+
+
+def build_github_publisher(target: PullRequestTarget) -> Publisher:
+    """Return a publisher that checks every anchor, then creates a pending review."""
+
+    def publish(draft: DraftReview) -> PendingReview:
+        problems = check_draft_against_pull_request(draft, target.repository, target.number)
+        if problems:
+            raise ValueError("GitHub would reject these anchors: " + "; ".join(problems))
+        return create_pending_review(target.repository, target.number, draft)
+
+    return publish
+
+
+class ReviewSessionRequestHandler(BaseHTTPRequestHandler):
+    """Serve the review page, its state, and the user's comments and button presses."""
+
+    directory: Path
+    session: SessionInfo
+    page_body: bytes
+    publisher: Publisher | None
+    timeout = REQUEST_READ_TIMEOUT_SECONDS
+
+    def log_message(self, format: str, *args: Any) -> None:
+        """Stay silent: the page polls every few seconds."""
+
+    def do_GET(self) -> None:
+        self.server.note_request()  # type: ignore[attr-defined]
+        answer_safely(self, self.answer_get)
+
+    def do_POST(self) -> None:
+        self.server.note_request()  # type: ignore[attr-defined]
+        answer_safely(self, self.answer_post)
+
+    def answer_get(self) -> None:
+        route = self.path.split("?", 1)[0]
+        if not is_own_host(self):
+            send_json(self, HTTPStatus.FORBIDDEN, {"error": "unexpected Host header"})
+        elif route == "/":
+            send_body(self, HTTPStatus.OK, self.page_body, "text/html; charset=utf-8")
+        elif route == "/state":
+            with self.server.state_lock:  # type: ignore[attr-defined]
+                state = build_state(self.directory, self.session)
+            send_json(self, HTTPStatus.OK, state)
+        elif route == "/favicon.ico":
+            send_body(self, HTTPStatus.NO_CONTENT, b"", "image/x-icon")
+        else:
+            send_json(self, HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+    def answer_post(self) -> None:
+        refusal = describe_post_refusal(self)
+        if refusal is not None:
+            send_json(self, refusal[0], {"error": refusal[1]})
+            return
+        route = self.path.split("?", 1)[0]
+        try:
+            payload = read_json_body(self)
+            # The lock also keeps a double click from creating two reviews.
+            with self.server.state_lock:  # type: ignore[attr-defined]
+                answer = self.store_posted(route, payload)
+        except PublishConflict as error:
+            send_json(self, HTTPStatus.CONFLICT, {"error": str(error)})
+        except ValueError as error:
+            send_json(self, HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        except RuntimeError as error:
+            send_json(self, HTTPStatus.BAD_GATEWAY, {"error": str(error)})
+        else:
+            if answer is None:
+                send_json(self, HTTPStatus.NOT_FOUND, {"error": "not found"})
+            else:
+                send_json(self, HTTPStatus.OK, answer)
+
+    def store_posted(self, route: str, payload: Any) -> dict[str, Any] | None:
+        """Act on a POST; return the answer, or None for an unknown route."""
+        if route == "/messages":
+            return {"id": append_message(self.directory, **parse_posted_message(payload, PAGE_KINDS)).id}
+        if route == "/finish":
+            return {"id": append_message(self.directory, kind=FINISH_KIND, text="").id}
+        if route == "/retract":
+            target = payload.get("id") if isinstance(payload, dict) else None
+            if not isinstance(target, str):
+                raise ValueError('"id" must name a comment')
+            return {"id": retract_comment(self.directory, target).id}
+        if route == "/publish":
+            version = payload.get("draft_version") if isinstance(payload, dict) else None
+            if not isinstance(version, str):
+                raise ValueError('"draft_version" must be a string')
+            return asdict(publish_draft(self.directory, version, self.publisher))
+        return None
+
+
+def create_review_server(
+    directory: Path,
+    session: SessionInfo,
+    diff_files: Sequence[DiffFile],
+    port: int,
+    publisher: Publisher | None,
+) -> WalkthroughServer:
+    """Return a review server bound to the loopback address only; port 0 picks a free one."""
+    # The diff stays fixed for the whole session, so the page renders once.
+    page_body = render_session_page(diff_files).encode("utf-8")
+    # The handler class is the only place HTTPServer lets per-server state live.
+    # staticmethod keeps a plain function from becoming a method of the handler.
+    handler = type("BoundReviewHandler", (ReviewSessionRequestHandler,), {
+        "directory": directory, "session": session, "page_body": page_body,
+        "publisher": staticmethod(publisher) if publisher else None,
+    })
+    server = WalkthroughServer((LOOPBACK_ADDRESS, port), handler)
+    server.note_request()
+    return server
+
+
+def resolve_target(pr_number: int | None) -> PullRequestTarget | None:
+    """Return the pull request to review, or None when the branch has none."""
+    try:
+        repository, number = resolve_pull_request_target(None, pr_number)
+    except RuntimeError:
+        return None
+    return PullRequestTarget(repository=repository, number=number)
+
+
+def write_session_file(directory: Path, session: SessionInfo) -> None:
+    """Record the pull request, so check-draft checks against the same one."""
+    pull_request = asdict(session.pull_request) if session.pull_request else None
+    (directory / SESSION_NAME).write_text(json.dumps({"pull_request": pull_request}), encoding="utf-8")
+
+
+def serve(args: argparse.Namespace) -> int:
+    """Serve the session until the page has been closed for a while."""
+    directory = Path(args.directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    review_path = Path(args.review).resolve()
+    if not review_path.is_file():
+        raise ValueError(f"{review_path} does not exist")
+    target = resolve_target(args.pr)
+    if target is None:
+        print("NOTE: no pull request found; the page cannot create a pending review", flush=True)
+    session = SessionInfo(review_path=review_path, base=args.base, head=args.head, pull_request=target)
+    write_session_file(directory, session)
+    diff_files = read_diff_files(Path.cwd(), args.base, args.head)
+    publisher = build_github_publisher(target) if target else None
+    server = create_review_server(directory, session, diff_files, args.port, publisher)
+    return run_until_idle(server, directory, args.idle_timeout, args.open)
+
+
+def check_draft(directory: Path) -> int:
+    """Print the problems GitHub would find in the draft; return the exit status."""
+    draft = load_draft_review(str(directory / DRAFT_NAME))
+    pull_request = json.loads((directory / SESSION_NAME).read_text(encoding="utf-8"))["pull_request"]
+    if pull_request is None:
+        raise ValueError("the session found no pull request")
+    problems = check_draft_against_pull_request(draft, pull_request["repository"], pull_request["number"])
+    for problem in problems:
+        print(f"  {problem}")
+    if problems:
+        return 1
+    print(f"OK: {len(draft.comments)} comments, all anchored to lines in the diff")
+    return 0
+
+
+def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    """Parse the command line."""
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    serve_parser = subparsers.add_parser("serve", help="serve the review session")
+    serve_parser.add_argument("directory", help="directory that keeps the conversation and the draft")
+    serve_parser.add_argument("--review", required=True, help="review.json to show")
+    serve_parser.add_argument("--base", required=True, help="base revision of the reviewed range")
+    serve_parser.add_argument("--head", required=True, help="head revision of the reviewed range")
+    serve_parser.add_argument("--pr", type=int, help="pull request number (default: the current branch's)")
+    serve_parser.add_argument("--port", type=int, default=0, help="port (default: any free one)")
+    serve_parser.add_argument(
+        "--idle-timeout", type=float, default=DEFAULT_IDLE_TIMEOUT_SECONDS,
+        help="seconds without a request before stopping (default: %(default)s)",
+    )
+    serve_parser.add_argument("--open", action="store_true", help="open the page in the browser")
+    for name, help_text in (("wait", "block until the user sends something"),
+                            ("check-draft", "check draft.json against the pull request diff")):
+        subparser = subparsers.add_parser(name, help=help_text)
+        subparser.add_argument("directory", help="directory the session runs in")
+    reply_parser = subparsers.add_parser("reply", help="reply to a comment")
+    reply_parser.add_argument("directory", help="directory the session runs in")
+    reply_parser.add_argument("--id", required=True, help="id of the comment, as wait printed it")
+    reply_parser.add_argument("--file", required=True, help="markdown file holding the reply")
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parse_args(argv)
+    directory = Path(args.directory)
+    try:
+        if args.command == "serve":
+            return serve(args)
+        if args.command == "wait":
+            result = wait_for_messages(directory)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return SERVER_GONE_EXIT_STATUS if result["status"] == "gone" else 0
+        if args.command == "check-draft":
+            return check_draft(directory)
+        write_reply(directory, args.id, Path(args.file).read_text(encoding="utf-8"))
+        print(f"replied to {args.id}")
+    except (ValueError, OSError, RuntimeError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
