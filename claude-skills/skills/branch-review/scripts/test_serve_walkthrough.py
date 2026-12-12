@@ -355,6 +355,14 @@ class HttpTest(DirectoryTestCase):
     def test_should_refuse_non_string_point(self) -> None:
         self.assertEqual(self.post_question(point=1), 400)
 
+    def test_should_store_posted_finding(self) -> None:
+        self.post_question(kind=COMMENT_KIND, finding="2-1")
+
+        self.assertEqual(read_messages(self.directory)[0].finding, "2-1")
+
+    def test_should_refuse_non_string_finding(self) -> None:
+        self.assertEqual(self.post_question(finding=21), 400)
+
     def test_should_store_posted_old_line_of_deleted_line(self) -> None:
         self.post_question(line=None, old_line=7)
 
