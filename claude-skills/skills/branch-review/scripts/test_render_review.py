@@ -342,6 +342,10 @@ class RenderHtmlReportTest(unittest.TestCase):
         self.assertIn('id="review-bar" hidden', page)
         self.assertIn('fetch("/thread")', page)
 
+    def test_offers_a_drop_button_that_sends_a_fixed_comment(self) -> None:
+        # SKILL.md tells Claude to remove a finding on this exact text.
+        self.assertIn('DROP_FINDING_TEXT = "Drop this finding."', self.render(build_review()))
+
     def test_counts_findings_on_the_category_chips(self) -> None:
         page = self.render(build_review())
         self.assertIn('data-category="2"', page)

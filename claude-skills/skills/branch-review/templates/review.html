@@ -227,6 +227,7 @@ details.finding .body p:first-child { margin-top: 0; }
   color: var(--accent-text);
 }
 .button:disabled { opacity: 0.5; cursor: default; }
+.button.secondary { border-color: var(--line); background: var(--surface-2); color: var(--text); }
 .link-button { margin-left: 8px; padding: 0; border: 0; background: none; color: var(--accent); font-size: 0.85em; }
 #general-comments { margin-top: 32px; }
 #general-comments .thread, #general-comments .compose { padding-left: 0; padding-right: 0; }
@@ -434,6 +435,8 @@ ${sections}
 // page: a first /thread request that fails leaves every control hidden.
 (function () {
   const POLL_MILLISECONDS = 3000;
+  // The branch-review skill removes a finding when a comment says exactly this.
+  const DROP_FINDING_TEXT = "Drop this finding.";
   const server = { isAlive: false, firstVersion: null, lastThreadText: null, messages: [], pollTimer: null };
 
   function postJson(path, payload) {
@@ -466,7 +469,7 @@ ${sections}
   function describePending() {
     const count = countPendingComments();
     if (!server.isAlive) { return "The local server has stopped, so comments are off."; }
-    if (count === 0) { return "Comment on any finding, then finish the review to send your comments to Claude."; }
+    if (count === 0) { return "Comment on or drop any finding, then finish the review to send your comments to Claude."; }
     return count + (count === 1 ? " comment" : " comments") + " waiting. Claude receives them when you finish the review.";
   }
 
@@ -482,21 +485,31 @@ ${sections}
     button.type = "button";
     button.className = "button";
     button.textContent = "Add comment";
+    const dropButton = document.createElement("button");
+    dropButton.type = "button";
+    dropButton.className = "button secondary";
+    dropButton.setAttribute("data-drop", "");
+    dropButton.textContent = "Drop";
+    dropButton.title = "Ask Claude to remove this finding from the review";
     compose.appendChild(textarea);
     compose.appendChild(button);
+    compose.appendChild(dropButton);
     return compose;
   }
 
   function wireComposeBox(compose, findingElement) {
     const textarea = compose.querySelector("textarea");
-    const button = compose.querySelector("button");
-    function updateButton() { button.disabled = !server.isAlive || !textarea.value.trim(); }
+    const button = compose.querySelector("button:not([data-drop])");
+    const dropButton = compose.querySelector("button[data-drop]");
+    function updateButton() {
+      button.disabled = !server.isAlive || !textarea.value.trim();
+      if (dropButton) { dropButton.disabled = !server.isAlive; }
+    }
     textarea.addEventListener("input", updateButton);
     textarea.addEventListener("keydown", function (event) {
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { button.click(); }
     });
-    button.addEventListener("click", function () {
-      const text = textarea.value.trim();
+    function sendComment(text) {
       if (!text || !server.isAlive) { return; }
       const line = findingElement ? findingElement.getAttribute("data-line") : null;
       postJson("/messages", {
@@ -506,11 +519,13 @@ ${sections}
         path: findingElement ? findingElement.getAttribute("data-path") || null : null,
         line: line ? Number(line) : null,
       }).then(function () {
-        textarea.value = "";
+        if (text === textarea.value.trim()) { textarea.value = ""; }
         updateButton();
         refreshThread();
       }).catch(handlePostFailure);
-    });
+    }
+    button.addEventListener("click", function () { sendComment(textarea.value.trim()); });
+    if (dropButton) { dropButton.addEventListener("click", function () { sendComment(DROP_FINDING_TEXT); }); }
     updateButton();
     compose.updateButton = updateButton;
   }
