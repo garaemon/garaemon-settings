@@ -569,13 +569,20 @@ def render_summary_rows(review: dict[str, Any]) -> str:
 
 
 def render_finding_card(category: dict[str, Any], finding: dict[str, Any]) -> str:
-    """Return one finding as an open <details> card."""
+    """Return one finding as an open <details> card.
+
+    data-finding and data-line tell the page which finding a reader's comment
+    is about when the page is served by serve_walkthrough.py.
+    """
     location = format_location(finding)
     location_html = f'<span class="location">{escape_html(location)}</span>' if location else ""
+    line = finding.get("line")
+    line_attribute = f' data-line="{line}"' if line is not None else ""
     return (
         f'<details class="finding" id="finding-{escape_html(finding["id"])}" '
+        f'data-finding="{escape_html(finding["id"])}" '
         f'data-category="{category["number"]}" '
-        f'data-path="{escape_html(finding.get("path", ""))}" open>\n'
+        f'data-path="{escape_html(finding.get("path", ""))}"{line_attribute} open>\n'
         f"<summary>{escape_html(finding['id'])}. {escape_html(finding['title'])}"
         f"{location_html}</summary>\n"
         f'<div class="body">\n{render_markdown_subset(finding["body"])}\n</div>\n'
