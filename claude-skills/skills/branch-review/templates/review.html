@@ -2,9 +2,7 @@
      file through string.Template. Placeholders: title, lang_attribute,
      meta_rows, finding_count, category_chips, iteration_chips,
      summary_header, summary_rows, overall_section, sections, report_state,
-     no_findings_text, generated_at. Served by serve_walkthrough.py, the
-     page also lets the reader comment on findings and read Claude's
-     replies; opened from the file it hides those controls. category_chips holds bare chips and is
+     no_findings_text, generated_at. category_chips holds bare chips and is
      wrapped below; iteration_chips brings its own wrapper, or is empty. A
      literal dollar sign anywhere in this file aborts every render, so write
      "USD" or "dollar" instead. -->
@@ -191,69 +189,12 @@ details.finding summary .location {
 }
 details.finding .body { padding: 0 14px 12px; }
 details.finding .body p:first-child { margin-top: 0; }
-.thread { padding: 0 14px 12px; }
-.thread:empty { display: none; }
-.message {
-  margin: 10px 0 0;
-  padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface-2);
-}
-.message .who { margin: 0 0 4px; color: var(--text-2); font-size: 0.85em; font-weight: 600; }
-.message .text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.message .reply { margin-top: 8px; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--surface); }
-.message .reply p:first-child { margin-top: 0; }
-.message .reply p:last-child { margin-bottom: 0; }
-.message .state { margin: 6px 0 0; color: var(--text-2); font-size: 0.85em; }
-.compose { display: flex; gap: 8px; align-items: flex-end; padding: 0 14px 12px; }
-.compose textarea {
-  flex: 1;
-  min-height: 2.6em;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  resize: vertical;
-}
-.button, .link-button { font: inherit; cursor: pointer; }
-.button {
-  padding: 4px 12px;
-  border: 1px solid var(--accent);
-  border-radius: 6px;
-  background: var(--accent);
-  color: var(--accent-text);
-}
-.button:disabled { opacity: 0.5; cursor: default; }
-.button.secondary { border-color: var(--line); background: var(--surface-2); color: var(--text); }
-.link-button { margin-left: 8px; padding: 0; border: 0; background: none; color: var(--accent); font-size: 0.85em; }
-#general-comments { margin-top: 32px; }
-#general-comments .thread, #general-comments .compose { padding-left: 0; padding-right: 0; }
-#review-bar {
-  position: sticky;
-  bottom: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
-  margin-top: 24px;
-  padding: 10px 14px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-2);
-}
-#review-bar .bar-state { flex: 1; color: var(--text-2); }
-#stale-banner { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--accent); border-radius: 6px; }
 [hidden] { display: none !important; }
 footer { margin-top: 40px; color: var(--text-2); font-size: 0.9em; }
 </style>
 </head>
 <body>
 <main class="${report_state}">
-<p id="stale-banner" hidden>Claude rendered this review again.
-<button type="button" class="link-button" id="reload-page">Reload</button></p>
 <header>
 <h1>${title}</h1>
 <dl class="meta">
@@ -285,20 +226,6 @@ ${summary_rows}
 ${overall_section}
 
 ${sections}
-
-<section id="general-comments" hidden>
-<h2>Comments on the whole review</h2>
-<div class="thread" data-thread=""></div>
-<div class="compose">
-<textarea aria-label="Comment on the whole review" placeholder="Comment on the whole review"></textarea>
-<button type="button" class="button">Add comment</button>
-</div>
-</section>
-
-<div id="review-bar" hidden>
-<span class="bar-state" id="bar-state"></span>
-<button type="button" class="button" id="finish-review">Finish review</button>
-</div>
 
 <footer>Generated ${generated_at}</footer>
 </main>
@@ -430,231 +357,6 @@ ${sections}
   const collapseAll = document.getElementById("collapse-all");
   if (expandAll) { expandAll.addEventListener("click", function () { setAllOpen(true); }); }
   if (collapseAll) { collapseAll.addEventListener("click", function () { setAllOpen(false); }); }
-})();
-// The conversation below runs only when serve_walkthrough.py serves the
-// page: a first /thread request that fails leaves every control hidden.
-(function () {
-  const POLL_MILLISECONDS = 3000;
-  // The branch-review skill removes a finding when a comment says exactly this.
-  const DROP_FINDING_TEXT = "Drop this finding.";
-  const server = { isAlive: false, firstVersion: null, lastThreadText: null, messages: [], pollTimer: null };
-
-  function postJson(path, payload) {
-    return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
-      .then(function (response) {
-        return response.json().catch(function () { return {}; }).then(function (body) {
-          if (response.ok) { return body; }
-          const refusal = new Error(body.error || "HTTP " + response.status);
-          refusal.isRefused = true;
-          throw refusal;
-        });
-      });
-  }
-
-  function setBarState(text) { document.getElementById("bar-state").textContent = text; }
-
-  function handlePostFailure(error) {
-    if (error.isRefused) {
-      setBarState("Not sent: " + error.message);
-      refreshThread();
-    } else {
-      reportServerGone();
-    }
-  }
-
-  function countPendingComments() {
-    return server.messages.filter(function (message) { return message.pending; }).length;
-  }
-
-  function describePending() {
-    const count = countPendingComments();
-    if (!server.isAlive) { return "The local server has stopped, so comments are off."; }
-    if (count === 0) { return "Comment on or drop any finding, then finish the review to send your comments to Claude."; }
-    return count + (count === 1 ? " comment" : " comments") + " waiting. Claude receives them when you finish the review.";
-  }
-
-  // A compose box sits under each finding and under the general comments.
-  // findingId is "" for a comment on the whole review.
-  function buildComposeBox(card) {
-    const compose = document.createElement("div");
-    compose.className = "compose";
-    const textarea = document.createElement("textarea");
-    textarea.placeholder = "Comment on this finding";
-    textarea.setAttribute("aria-label", "Comment on finding " + card.getAttribute("data-finding"));
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "button";
-    button.textContent = "Add comment";
-    const dropButton = document.createElement("button");
-    dropButton.type = "button";
-    dropButton.className = "button secondary";
-    dropButton.setAttribute("data-drop", "");
-    dropButton.textContent = "Drop";
-    dropButton.title = "Ask Claude to remove this finding from the review";
-    compose.appendChild(textarea);
-    compose.appendChild(button);
-    compose.appendChild(dropButton);
-    return compose;
-  }
-
-  function wireComposeBox(compose, findingElement) {
-    const textarea = compose.querySelector("textarea");
-    const button = compose.querySelector("button:not([data-drop])");
-    const dropButton = compose.querySelector("button[data-drop]");
-    function updateButton() {
-      button.disabled = !server.isAlive || !textarea.value.trim();
-      if (dropButton) { dropButton.disabled = !server.isAlive; }
-    }
-    textarea.addEventListener("input", updateButton);
-    textarea.addEventListener("keydown", function (event) {
-      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { button.click(); }
-    });
-    function sendComment(text) {
-      if (!text || !server.isAlive) { return; }
-      const line = findingElement ? findingElement.getAttribute("data-line") : null;
-      postJson("/messages", {
-        kind: "comment",
-        text: text,
-        finding: findingElement ? findingElement.getAttribute("data-finding") : null,
-        path: findingElement ? findingElement.getAttribute("data-path") || null : null,
-        line: line ? Number(line) : null,
-      }).then(function () {
-        if (text === textarea.value.trim()) { textarea.value = ""; }
-        updateButton();
-        refreshThread();
-      }).catch(handlePostFailure);
-    }
-    button.addEventListener("click", function () { sendComment(textarea.value.trim()); });
-    if (dropButton) { dropButton.addEventListener("click", function () { sendComment(DROP_FINDING_TEXT); }); }
-    updateButton();
-    compose.updateButton = updateButton;
-  }
-
-  function buildReplyElement(message) {
-    if (message.reply_html !== null) {
-      const reply = document.createElement("div");
-      reply.className = "reply";
-      // The server renders replies from markdown and escapes everything else.
-      reply.innerHTML = message.reply_html;
-      if (window.hljs) {
-        reply.querySelectorAll("pre code").forEach(function (block) { window.hljs.highlightElement(block); });
-      }
-      return reply;
-    }
-    const status = document.createElement("p");
-    status.className = "state";
-    status.textContent = !server.isAlive ? "No reply: the local server has stopped."
-      : message.pending ? "Sent when you finish the review." : "Waiting for Claude...";
-    return status;
-  }
-
-  function buildMessageElement(message) {
-    const element = document.createElement("div");
-    element.className = "message";
-    const who = document.createElement("p");
-    who.className = "who";
-    who.textContent = message.pending ? "Your comment (not sent yet)" : "Your comment";
-    if (message.pending && server.isAlive) {
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "link-button";
-      remove.textContent = "Delete";
-      remove.addEventListener("click", function () {
-        postJson("/retract", { id: message.id }).then(refreshThread).catch(handlePostFailure);
-      });
-      who.appendChild(remove);
-    }
-    const text = document.createElement("p");
-    text.className = "text";
-    text.textContent = message.text;
-    element.appendChild(who);
-    element.appendChild(text);
-    element.appendChild(buildReplyElement(message));
-    return element;
-  }
-
-  // A comment whose finding is gone from a re-rendered page joins the
-  // general thread rather than disappearing.
-  function findThreadElement(findingId) {
-    if (findingId) {
-      const card = document.querySelector('details.finding[data-finding="' + CSS.escape(findingId) + '"]');
-      if (card) { return card.querySelector("[data-thread]"); }
-    }
-    return document.querySelector("#general-comments [data-thread]");
-  }
-
-  function showThread(messages) {
-    document.querySelectorAll("[data-thread]").forEach(function (thread) { thread.textContent = ""; });
-    messages.forEach(function (message) {
-      findThreadElement(message.finding).appendChild(buildMessageElement(message));
-    });
-    setBarState(describePending());
-  }
-
-  function refreshThread() {
-    if (!server.isAlive) { return; }
-    // An error status from a live server skips one poll; only a failed
-    // connection reports the server gone.
-    fetch("/thread").then(function (response) { return response.ok ? response.text() : null; }).then(function (text) {
-      if (text === null) { return; }
-      const thread = JSON.parse(text);
-      if (server.firstVersion === null) { server.firstVersion = thread.page_version; }
-      document.getElementById("stale-banner").hidden = thread.page_version === server.firstVersion;
-      if (text === server.lastThreadText) { return; }
-      server.lastThreadText = text;
-      server.messages = thread.messages;
-      showThread(thread.messages);
-    }).catch(reportServerGone);
-  }
-
-  function reportServerGone() {
-    if (!server.isAlive) { return; }
-    server.isAlive = false;
-    window.clearInterval(server.pollTimer);
-    document.getElementById("finish-review").disabled = true;
-    document.querySelectorAll(".compose").forEach(function (compose) {
-      if (compose.updateButton) { compose.updateButton(); }
-    });
-    showThread(server.messages);
-  }
-
-  function finishReview() {
-    const count = countPendingComments();
-    if (count === 0 && !window.confirm("No comments are waiting. Tell Claude that you approve the review?")) {
-      return;
-    }
-    postJson("/finish", {}).then(function () {
-      refreshThread();
-      setBarState(count ? "Sent " + count + (count === 1 ? " comment" : " comments") + " to Claude. Replies appear under each comment."
-        : "Sent your approval to Claude.");
-    }).catch(handlePostFailure);
-  }
-
-  function startConversation() {
-    server.isAlive = true;
-    document.querySelectorAll("details.finding").forEach(function (card) {
-      const thread = document.createElement("div");
-      thread.className = "thread";
-      thread.setAttribute("data-thread", "");
-      card.appendChild(thread);
-      const compose = buildComposeBox(card);
-      card.appendChild(compose);
-      wireComposeBox(compose, card);
-    });
-    wireComposeBox(document.querySelector("#general-comments .compose"), null);
-    document.getElementById("general-comments").hidden = false;
-    document.getElementById("review-bar").hidden = false;
-    document.getElementById("finish-review").addEventListener("click", finishReview);
-    document.getElementById("reload-page").addEventListener("click", function () { window.location.reload(); });
-    server.pollTimer = window.setInterval(refreshThread, POLL_MILLISECONDS);
-    refreshThread();
-  }
-
-  if (window.location.protocol === "http:") {
-    fetch("/thread").then(function (response) {
-      if (response.ok) { startConversation(); }
-    }).catch(function () {});
-  }
 })();
 </script>
 </body>

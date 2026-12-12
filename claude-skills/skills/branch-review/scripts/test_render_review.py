@@ -323,29 +323,6 @@ class RenderHtmlReportTest(unittest.TestCase):
     def test_gives_each_card_the_anchor_the_summary_links_to(self) -> None:
         self.assertIn('id="finding-2-1"', self.render(build_review()))
 
-    def test_names_the_finding_on_its_card_for_comments(self) -> None:
-        self.assertIn('data-finding="2-1"', self.render(build_review()))
-
-    def test_names_the_line_on_its_card_for_comments(self) -> None:
-        self.assertIn('data-line="29"', self.render(build_review()))
-
-    def test_leaves_the_line_off_a_card_without_one(self) -> None:
-        finding = build_finding()
-        del finding["path"], finding["line"]
-        review = build_review(categories=[{"number": 2, "name": "Security", "findings": [finding]}])
-        self.assertNotIn("data-line=", self.render(review))
-
-    def test_offers_the_conversation_only_when_served(self) -> None:
-        # Opened from the file, the page has no server to send comments to,
-        # so the controls start hidden and the script asks /thread first.
-        page = self.render(build_review())
-        self.assertIn('id="review-bar" hidden', page)
-        self.assertIn('fetch("/thread")', page)
-
-    def test_offers_a_drop_button_that_sends_a_fixed_comment(self) -> None:
-        # SKILL.md tells Claude to remove a finding on this exact text.
-        self.assertIn('DROP_FINDING_TEXT = "Drop this finding."', self.render(build_review()))
-
     def test_counts_findings_on_the_category_chips(self) -> None:
         page = self.render(build_review())
         self.assertIn('data-category="2"', page)
