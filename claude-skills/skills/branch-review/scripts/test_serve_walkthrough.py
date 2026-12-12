@@ -487,42 +487,6 @@ class HttpTest(DirectoryTestCase):
         self.assertEqual(status, 200)
 
 
-class SeparatePageTest(DirectoryTestCase):
-    """A page kept outside the state directory, as REVIEW.html at the repository root is."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        page_directory = tempfile.TemporaryDirectory()
-        self.addCleanup(page_directory.cleanup)
-        self.page_path = pathlib.Path(page_directory.name) / "REVIEW.html"
-        self.page_path.write_text("<p>review</p>", encoding="utf-8")
-        self.server = create_server(self.directory, port=0, page_path=self.page_path)
-        self.base_url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(thread.join)
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
-
-    def read(self, path: str) -> str:
-        with urllib.request.urlopen(self.base_url + path, timeout=5) as response:
-            return response.read().decode("utf-8")
-
-    def test_should_serve_the_named_page(self) -> None:
-        self.assertEqual(self.read("/"), "<p>review</p>")
-
-    def test_should_serve_the_named_page_under_its_own_name(self) -> None:
-        self.assertEqual(self.read("/REVIEW.html"), "<p>review</p>")
-
-    def test_should_take_page_version_from_the_named_page(self) -> None:
-        first_version = json.loads(self.read("/thread"))["page_version"]
-        os.utime(self.page_path, ns=(1, 1))
-
-        second_version = json.loads(self.read("/thread"))["page_version"]
-
-        self.assertNotEqual(first_version, second_version)
-
-
 class MainTest(DirectoryTestCase):
     def run_main(self, *arguments: str) -> CommandResult:
         output = io.StringIO()
@@ -553,13 +517,6 @@ class MainTest(DirectoryTestCase):
         result = self.run_main("wait", str(self.directory))
 
         self.assertEqual(json.loads(result.output)["status"], "closed")
-
-    def test_should_refuse_to_serve_a_missing_page(self) -> None:
-        result = self.run_main(
-            "serve", str(self.directory), "--page", str(self.directory / "REVIEW.html")
-        )
-
-        self.assertEqual(result.exit_status, 1)
 
     def test_should_exit_with_gone_status_when_server_died(self) -> None:
         (self.directory / SERVER_INFO_NAME).write_text(json.dumps({"pid": start_and_reap()}), encoding="utf-8")

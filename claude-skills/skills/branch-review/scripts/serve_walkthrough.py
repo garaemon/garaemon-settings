@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Serve a rendered page and carry the reader's messages to Claude and back.
 
-The pages that render_walkthrough.py and render_review.py write are static.
-Served by this script, they also let the reader type: a question about an
-idea or a line, or review comments on lines and findings. The pr-walkthrough
-and branch-review skills run three subcommands:
+The page that render_walkthrough.py writes is static. Served by this script,
+it also lets the reader type: a question about an idea or a line, or review
+comments on lines. The pr-walkthrough skill runs three subcommands:
 
-    serve_walkthrough.py serve DIR --open [--page PAGE]
-        Serve PAGE (default: DIR/WALKTHROUGH.html) on 127.0.0.1 and open it
-        in the browser. Runs until the page has been closed for a while, so
-        start it in the background.
+    serve_walkthrough.py serve DIR --open
+        Serve DIR/WALKTHROUGH.html on 127.0.0.1 and open it in the browser.
+        Runs until the page has been closed for a while, so start it in the
+        background.
 
     serve_walkthrough.py wait DIR
         Block until the reader sends something, then print it as JSON and
@@ -39,8 +38,7 @@ a deleted line carries "old_line" (its number at the base) instead of "line".
 "review_finished" is true when the batch ends a review round; it can be true
 with no messages, which means the reader approved the change.
 
-Everything is kept as files in DIR, so the three subcommands share no process
-and PAGE may live elsewhere:
+Everything is kept as files in DIR, so the three subcommands share no process:
 messages.jsonl (written by serve), replies/ (written by reply), delivered.json
 (written by wait) and server.json (present while serve runs).
 """
@@ -266,12 +264,12 @@ def write_reply(directory: Path, message_id: str, text: str) -> None:
     reply_path.write_text(text, encoding="utf-8")
 
 
-def build_thread(directory: Path, page_path: Path | None = None) -> dict[str, Any]:
+def build_thread(directory: Path) -> dict[str, Any]:
     """Return what the page shows: each message, its reply as HTML, and its state.
 
     "pending" marks a comment whose review round the reader has not finished.
-    "page_version" changes whenever page_path (default: the walkthrough page
-    in directory) is rendered again, so an open page can tell that it is stale.
+    "page_version" changes whenever the page is rendered again, so an open
+    page can tell that it is stale.
     """
     messages = read_messages(directory)
     finished_ids = list_finished_ids(messages)
@@ -288,8 +286,8 @@ def build_thread(directory: Path, page_path: Path | None = None) -> dict[str, An
         )
         is_pending = message.kind == COMMENT_KIND and message.id not in finished_ids
         entries.append({**asdict(message), "reply_html": reply_html, "pending": is_pending})
-    served_page = page_path or directory / HTML_REPORT_NAME
-    page_version = str(served_page.stat().st_mtime_ns) if served_page.exists() else ""
+    page_path = directory / HTML_REPORT_NAME
+    page_version = str(page_path.stat().st_mtime_ns) if page_path.exists() else ""
     return {"messages": entries, "page_version": page_version}
 
 
@@ -322,39 +320,91 @@ def parse_posted_message(payload: Any) -> dict[str, Any]:
     }
 
 
+def send_body(handler: BaseHTTPRequestHandler, status: HTTPStatus, body: bytes, content_type: str) -> None:
+    """Answer the request with body, which the browser must never cache."""
+    handler.send_response(status)
+    handler.send_header("Content-Type", content_type)
+    handler.send_header("Content-Length", str(len(body)))
+    handler.send_header("Cache-Control", "no-store")
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+def send_json(handler: BaseHTTPRequestHandler, status: HTTPStatus, payload: Any) -> None:
+    """Answer the request with payload as JSON."""
+    send_body(handler, status, json.dumps(payload).encode("utf-8"), "application/json")
+
+
+def list_own_hosts(handler: BaseHTTPRequestHandler) -> tuple[str, ...]:
+    """Return the Host values that name the server answering this request."""
+    port = handler.server.server_address[1]
+    return (f"{LOOPBACK_ADDRESS}:{port}", f"localhost:{port}")
+
+
+def is_own_host(handler: BaseHTTPRequestHandler) -> bool:
+    """Return whether the request names this server, not a rebound DNS name."""
+    return handler.headers.get("Host") in list_own_hosts(handler)
+
+
+def is_own_origin(handler: BaseHTTPRequestHandler) -> bool:
+    """Return whether a browser sent the request from this server's own page."""
+    origin = handler.headers.get("Origin")
+    return origin is None or origin in tuple(f"http://{host}" for host in list_own_hosts(handler))
+
+
+def describe_post_refusal(handler: BaseHTTPRequestHandler) -> tuple[HTTPStatus, str] | None:
+    """Return why a POST must be refused, or None when it may proceed."""
+    if not is_own_host(handler) or not is_own_origin(handler):
+        return HTTPStatus.FORBIDDEN, "request from another origin"
+    # A cross-origin page can post text/plain without a preflight; requiring
+    # JSON makes the browser ask first, and this server never says yes.
+    if handler.headers.get_content_type() != "application/json":
+        return HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "send application/json"
+    return None
+
+
+def read_json_body(handler: BaseHTTPRequestHandler) -> Any:
+    """Return the request body as JSON; raise ValueError when it is not."""
+    length = int(handler.headers.get("Content-Length") or 0)
+    if length > MAX_REQUEST_BYTES:
+        raise ValueError("the body is too large")
+    try:
+        return json.loads(handler.rfile.read(length).decode("utf-8") or "null")
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"the body is not JSON: {error}") from error
+
+
+def answer_safely(handler: BaseHTTPRequestHandler, answer: Callable[[], None]) -> None:
+    """Run one handler; turn a failure of the server's own files into a 500.
+
+    The page reads a dropped connection as a stopped server and turns its
+    typing features off; a 500 with an error body keeps them on.
+    """
+    try:
+        answer()
+    except (OSError, ValueError) as error:
+        traceback.print_exc(file=sys.stderr)
+        try:
+            send_json(handler, HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"server error: {error}"})
+        except OSError:
+            # The client is gone, so nobody is left to tell.
+            pass
+
+
 class WalkthroughRequestHandler(BaseHTTPRequestHandler):
-    """Serve one page and the message endpoints of its state directory."""
+    """Serve the page and its message endpoints for one walkthrough directory."""
 
     directory: Path
-    page_path: Path
     timeout = REQUEST_READ_TIMEOUT_SECONDS
 
     def log_message(self, format: str, *args: Any) -> None:
         """Stay silent: the page polls every few seconds."""
 
     def send_body(self, status: HTTPStatus, body: bytes, content_type: str) -> None:
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+        send_body(self, status, body, content_type)
 
     def send_json(self, status: HTTPStatus, payload: Any) -> None:
-        self.send_body(status, json.dumps(payload).encode("utf-8"), "application/json")
-
-    def list_own_hosts(self) -> tuple[str, ...]:
-        port = self.server.server_address[1]
-        return (f"{LOOPBACK_ADDRESS}:{port}", f"localhost:{port}")
-
-    def is_own_host(self) -> bool:
-        """Return whether the request names this server, not a rebound DNS name."""
-        return self.headers.get("Host") in self.list_own_hosts()
-
-    def is_own_origin(self) -> bool:
-        """Return whether a browser sent the request from this server's own page."""
-        origin = self.headers.get("Origin")
-        return origin is None or origin in tuple(f"http://{host}" for host in self.list_own_hosts())
+        send_json(self, status, payload)
 
     def read_route(self) -> str:
         """Return the request path without its query string."""
@@ -362,34 +412,18 @@ class WalkthroughRequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         self.server.note_request()  # type: ignore[attr-defined]
-        self.answer_safely(self.answer_get)
+        answer_safely(self, self.answer_get)
 
     def do_POST(self) -> None:
         self.server.note_request()  # type: ignore[attr-defined]
-        self.answer_safely(self.answer_post)
-
-    def answer_safely(self, answer: Callable[[], None]) -> None:
-        """Run one handler; turn a failure of the server's own files into a 500.
-
-        The page reads a dropped connection as a stopped server and turns Ask
-        and Review off; a 500 with an error body keeps them on.
-        """
-        try:
-            answer()
-        except (OSError, ValueError) as error:
-            traceback.print_exc(file=sys.stderr)
-            try:
-                self.send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"server error: {error}"})
-            except OSError:
-                # The client is gone, so nobody is left to tell.
-                pass
+        answer_safely(self, self.answer_post)
 
     def answer_get(self) -> None:
         """Answer a GET request."""
-        if not self.is_own_host():
+        if not is_own_host(self):
             self.send_json(HTTPStatus.FORBIDDEN, {"error": "unexpected Host header"})
-        elif self.read_route() in ("/", f"/{self.page_path.name}"):
-            page = self.page_path.read_bytes()
+        elif self.read_route() in ("/", f"/{HTML_REPORT_NAME}"):
+            page = (self.directory / HTML_REPORT_NAME).read_bytes()
             self.send_body(HTTPStatus.OK, page, "text/html; charset=utf-8")
         elif self.read_route() == "/favicon.ico":
             # The page declares an empty inline icon; this answers browsers that
@@ -397,36 +431,22 @@ class WalkthroughRequestHandler(BaseHTTPRequestHandler):
             self.send_body(HTTPStatus.NO_CONTENT, b"", "image/x-icon")
         elif self.read_route() == "/thread":
             with self.server.state_lock:  # type: ignore[attr-defined]
-                thread = build_thread(self.directory, self.page_path)
+                thread = build_thread(self.directory)
             self.send_json(HTTPStatus.OK, thread)
         else:
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
-    def read_json_body(self) -> Any:
-        """Return the request body as JSON; raise ValueError when it is not."""
-        length = int(self.headers.get("Content-Length") or 0)
-        if length > MAX_REQUEST_BYTES:
-            raise ValueError("the body is too large")
-        try:
-            return json.loads(self.rfile.read(length).decode("utf-8") or "null")
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise ValueError(f"the body is not JSON: {error}") from error
-
     def answer_post(self) -> None:
         """Answer a POST request; a malformed request gets a 400."""
-        if not self.is_own_host() or not self.is_own_origin():
-            self.send_json(HTTPStatus.FORBIDDEN, {"error": "request from another origin"})
-            return
-        # A cross-origin page can post text/plain without a preflight; requiring
-        # JSON makes the browser ask first, and this server never says yes.
-        if self.headers.get_content_type() != "application/json":
-            self.send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "send application/json"})
+        refusal = describe_post_refusal(self)
+        if refusal is not None:
+            self.send_json(refusal[0], {"error": refusal[1]})
             return
         if self.read_route() not in ("/messages", "/finish", "/retract"):
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
             return
         try:
-            payload = self.read_json_body()
+            payload = read_json_body(self)
             # Message ids come from the message count, so one writer at a time.
             with self.server.state_lock:  # type: ignore[attr-defined]
                 message = self.store_posted(payload)
@@ -465,18 +485,13 @@ class WalkthroughServer(ThreadingHTTPServer):
         self.last_request_time = time.monotonic()
 
 
-def create_server(directory: Path, port: int, page_path: Path | None = None) -> WalkthroughServer:
+def create_server(directory: Path, port: int) -> WalkthroughServer:
     """Return a server for the directory, bound to the loopback address only.
 
-    page_path defaults to the walkthrough page in directory. port 0 lets the
-    operating system pick a free one.
+    port 0 lets the operating system pick a free one.
     """
     # The handler class is the only place HTTPServer lets per-server state live.
-    handler = type(
-        "BoundHandler",
-        (WalkthroughRequestHandler,),
-        {"directory": directory, "page_path": page_path or directory / HTML_REPORT_NAME},
-    )
+    handler = type("BoundHandler", (WalkthroughRequestHandler,), {"directory": directory})
     server = WalkthroughServer((LOOPBACK_ADDRESS, port), handler)
     server.note_request()
     return server
@@ -487,14 +502,21 @@ def stop_on_signal(signal_number: int, frame: Any) -> None:
     raise KeyboardInterrupt
 
 
-def serve(
-    directory: Path, page_path: Path, port: int, idle_timeout: float, should_open_browser: bool
-) -> int:
+def serve(directory: Path, port: int, idle_timeout: float, should_open_browser: bool) -> int:
     """Serve the page until it has been closed for idle_timeout seconds."""
-    if not page_path.is_file():
-        raise ValueError(f"{page_path} does not exist; render it first")
-    directory.mkdir(parents=True, exist_ok=True)
-    server = create_server(directory, port, page_path)
+    if not (directory / HTML_REPORT_NAME).is_file():
+        raise ValueError(f"{directory / HTML_REPORT_NAME} does not exist; render it first")
+    return run_until_idle(create_server(directory, port), directory, idle_timeout, should_open_browser)
+
+
+def run_until_idle(
+    server: WalkthroughServer, directory: Path, idle_timeout: float, should_open_browser: bool
+) -> int:
+    """Answer requests until none came for idle_timeout seconds; return the exit status.
+
+    server.json in directory names the serving process while the loop runs,
+    which is how `wait` tells a live server from a dead one.
+    """
     url = f"http://{LOOPBACK_ADDRESS}:{server.server_address[1]}/"
     info_path = directory / SERVER_INFO_NAME
     info_path.write_text(json.dumps({"url": url, "pid": os.getpid()}), encoding="utf-8")
@@ -558,10 +580,7 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
     serve_parser = subparsers.add_parser("serve", help="serve the page")
-    serve_parser.add_argument("directory", help="directory that keeps the messages and replies")
-    serve_parser.add_argument(
-        "--page", help=f"page to serve (default: {HTML_REPORT_NAME} in the directory)"
-    )
+    serve_parser.add_argument("directory", help=f"directory holding {HTML_REPORT_NAME}")
     serve_parser.add_argument("--port", type=int, default=0, help="port (default: any free one)")
     serve_parser.add_argument(
         "--idle-timeout", type=float, default=DEFAULT_IDLE_TIMEOUT_SECONDS,
@@ -582,8 +601,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     directory = Path(args.directory)
     try:
         if args.command == "serve":
-            page_path = Path(args.page) if args.page else directory / HTML_REPORT_NAME
-            return serve(directory, page_path, args.port, args.idle_timeout, args.open)
+            return serve(directory, args.port, args.idle_timeout, args.open)
         if args.command == "wait":
             result = wait_for_messages(directory)
             print(json.dumps(result, ensure_ascii=False, indent=2))
