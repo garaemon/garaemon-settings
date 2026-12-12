@@ -350,22 +350,8 @@ details.excerpt[open] > summary { border-bottom: 1px solid var(--border); }
 .by-point .line[data-points]:not(.is-lit) .code { opacity: 0.4; }
 .ask-snippet { max-height: 4.5em; margin: 0; padding: 4px 8px; overflow: hidden; color: var(--text-2); font-size: 0.8rem; white-space: pre-wrap; }
 
-.scroll { overflow-x: auto; }
-table.diff { width: 100%; border-collapse: collapse; line-height: 1.5; font-size: 0.8rem; }
-table.diff td { padding: 0 8px; vertical-align: top; }
-table.diff td.tones { width: 1%; padding: 0 3px 0 0; white-space: nowrap; line-height: 0; }
-.tones i { display: inline-block; width: 3px; height: 1.2rem; margin-right: 1px; background: var(--tone); }
+${diff_css}
 .has-focus .line[data-points]:not(.is-lit) .tones i { opacity: 0.3; }
-table.diff .num { width: 1%; color: var(--text-3); text-align: right; user-select: none; white-space: nowrap; }
-table.diff .mark { position: relative; width: 3.2ch; min-width: 3.2ch; padding: 0 2px; color: var(--note-line); font-weight: 700; user-select: none; white-space: nowrap; }
-table.diff .sign { width: 1%; padding: 0 2px; user-select: none; }
-table.diff .code { white-space: pre; }
-body.wrap-lines table.diff .code { white-space: pre-wrap; overflow-wrap: anywhere; }
-.line.add { background: var(--add-bg); }
-.line.add .sign { color: var(--add-fg); }
-.line.delete { background: var(--delete-bg); }
-.line.delete .sign { color: var(--delete-fg); }
-table.diff tr.gap td { height: 8px; border-top: 1px dashed var(--border); border-bottom: 1px dashed var(--border); background: var(--surface-2); }
 .line.has-note { cursor: help; }
 .line.has-note .code { box-shadow: inset 3px 0 0 var(--note-line); }
 .line:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -379,27 +365,6 @@ table.diff tr.note-row td, table.diff tr.comment-row td { padding: 4px 8px 8px; 
 .note-sticky { position: sticky; left: 8px; max-width: min(76ch, calc(var(--scroll-w, 100vw) - 24px)); }
 .comment-inline { position: sticky; left: 8px; max-width: min(76ch, calc(var(--scroll-w, 100vw) - 24px)); padding: 6px 10px; border-left: 3px solid var(--focus); border-radius: 0 6px 6px 0; background: var(--surface-2); font: 0.8rem/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
 .comment-inline strong { margin-right: 6px; }
-tbody.hunk-toggle td { padding: 2px 8px; background: var(--surface-2); }
-.hunk-show { padding: 0; border: 0; background: none; color: var(--focus); font-size: 0.8rem; cursor: pointer; text-decoration: underline; }
-/* Each block of code carries a unified and a split table; the container's
-   split-on class picks one. */
-.scroll > table.split { display: none; }
-.split-on .scroll:not(.one-sided) > table.unified { display: none; }
-.split-on .scroll:not(.one-sided) > table.split { display: table; }
-table.diff.split { table-layout: fixed; width: 100%; }
-table.diff.split col { width: 50%; }
-table.diff.split td.half { padding: 0 6px 0 0; vertical-align: top; }
-table.diff.split td.half.new { border-left: 1px solid var(--border); }
-table.diff.split td.filler { background: var(--surface-2); }
-/* Split rows wrap long lines, so both sides of a pair stay on one row. */
-table.diff.split .half > .tones, table.diff.split .half > .num, table.diff.split .half > .mark, table.diff.split .half > .sign { float: left; user-select: none; }
-table.diff.split .half > .tones { width: 8px; height: 1.2rem; line-height: 0; }
-table.diff.split .half > .num { width: 5.2ch; padding-right: 6px; color: var(--text-3); text-align: right; }
-table.diff.split .half > .mark { position: relative; width: 2.6ch; color: var(--note-line); font-weight: 700; }
-table.diff.split .half > .sign { width: 1.6ch; }
-table.diff.split .half > .code { display: block; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
-.line.half.add .sign { color: var(--add-fg); }
-.line.half.delete .sign { color: var(--delete-fg); }
 .note {
   max-width: 76ch;
   padding: 8px 12px;
@@ -650,7 +615,9 @@ ${note_store}
 <dialog id="lightbox" aria-labelledby="lightbox-caption"><div class="dialog-head"><p id="lightbox-caption"></p><button type="button" class="quiet-button" data-close>Close</button></div><img id="lightbox-image" alt=""></dialog>
 <dialog id="diagram-dialog" aria-label="Flowchart"><div class="dialog-head"><h2>How the ideas connect</h2><button type="button" class="quiet-button" data-close>Close</button></div><div id="diagram-dialog-slot"></div></dialog>
 
+${conversation_script}
 <script type="module">
+/* global postJson, fetchThreadText */
 // A module script runs in strict mode with its own scope, so the page needs
 // no wrapper function to keep its names out of the global object.
 const REVERT_DELAY_MS = 350;
@@ -1686,16 +1653,6 @@ function updateSendButtons() {
 
 // Rejects with isRefused set when the server answered with an error status;
 // only a request that never got an answer means the server is gone.
-function postJson(path, payload) {
-  return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
-    .then((response) => response.json().catch(() => ({})).then((body) => {
-      if (response.ok) { return body; }
-      const refusal = new Error(body.error || "HTTP " + response.status);
-      refusal.isRefused = true;
-      throw refusal;
-    }));
-}
-
 // Shows a refusal next to the control that sent the request and keeps
 // Ask and Review usable; a failed connection turns them off.
 function handlePostFailure(error, stateElement) {
@@ -1854,9 +1811,7 @@ function noteUnreadReplies(messages) {
 
 function refreshThread() {
   if (!server.isAlive) { return; }
-  // An error status from a live server skips one poll; only a failed
-  // connection reports the server gone.
-  fetch("/thread").then((response) => (response.ok ? response.text() : null)).then((text) => {
+  fetchThreadText().then((text) => {
     if (text === null) { return; }
     const thread = JSON.parse(text);
     if (server.firstVersion === null) { server.firstVersion = thread.page_version; }
