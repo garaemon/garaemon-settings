@@ -3,7 +3,8 @@
 
 The page that render_walkthrough.py writes is static. Served by this script,
 it also lets the reader type: a question about an idea or a line, or review
-comments on lines. The pr-walkthrough skill runs three subcommands:
+comments on lines. The pr-walkthrough skill runs three subcommands, and
+review_server.py reuses the message files and the waiting loop:
 
     serve_walkthrough.py serve DIR --open
         Serve DIR/WALKTHROUGH.html on 127.0.0.1 and open it in the browser.
@@ -77,6 +78,12 @@ FINISH_KIND = "finish"
 # holds the id of that comment.
 RETRACT_KIND = "retract"
 POSTABLE_KINDS = (QUESTION_KIND, COMMENT_KIND)
+# review_server.py adds these. A draft request asks Claude to write the pull
+# request review; a published record says the user created it on GitHub.
+DRAFT_REQUEST_KIND = "draft_request"
+PUBLISHED_KIND = "published"
+# Claude gets these as soon as they arrive; comments wait for "Finish review".
+IMMEDIATE_KINDS = (QUESTION_KIND, DRAFT_REQUEST_KIND, PUBLISHED_KIND)
 
 LOOPBACK_ADDRESS = "127.0.0.1"
 MAX_REQUEST_BYTES = 64 * 1024
@@ -215,7 +222,7 @@ def select_deliverable(directory: Path) -> Deliverable:
         message
         for message in messages
         if message.id not in delivered_ids
-        and (message.kind == QUESTION_KIND or message.id in finished_ids)
+        and (message.kind in IMMEDIATE_KINDS or message.id in finished_ids)
     )
     new_finish_ids = tuple(
         message.id
@@ -291,13 +298,15 @@ def build_thread(directory: Path) -> dict[str, Any]:
     return {"messages": entries, "page_version": page_version}
 
 
-def parse_posted_message(payload: Any) -> dict[str, Any]:
+def parse_posted_message(
+    payload: Any, allowed_kinds: Sequence[str] = POSTABLE_KINDS
+) -> dict[str, Any]:
     """Return the fields of a posted message; raise ValueError when one is malformed."""
     if not isinstance(payload, dict):
         raise ValueError("the body must be a JSON object")
     kind, text = payload.get("kind"), payload.get("text")
-    if kind not in POSTABLE_KINDS:
-        raise ValueError(f'"kind" must be one of {", ".join(POSTABLE_KINDS)}')
+    if kind not in allowed_kinds:
+        raise ValueError(f'"kind" must be one of {", ".join(allowed_kinds)}')
     if not isinstance(text, str) or not text.strip():
         raise ValueError('"text" must be a non-empty string')
     for key in ("path", "point", "finding"):
