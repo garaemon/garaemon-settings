@@ -179,14 +179,15 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
   function readViewMode() {
     try {
       return window.localStorage.getItem("review-session-view") === "unified" ? "unified" : "split";
-    } catch (error) {
+    } catch {
+      // A browser that blocks storage falls back to the default layout.
       return "split";
     }
   }
 
   function setViewMode(mode) {
     session.viewMode = mode;
-    try { window.localStorage.setItem("review-session-view", mode); } catch (error) { /* storage blocked */ }
+    try { window.localStorage.setItem("review-session-view", mode); } catch { /* storage blocked */ }
     findById("view-split").classList.toggle("active", mode === "split");
     findById("view-unified").classList.toggle("active", mode === "unified");
     if (session.state) { renderReview(); }
