@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Serve WALKTHROUGH.html and carry the reader's messages to Claude and back.
+"""Serve a rendered page and carry the reader's messages to Claude and back.
 
 The page that render_walkthrough.py writes is static. Served by this script,
 it also lets the reader type: a question about an idea or a line, or review
-comments on lines. The pr-walkthrough skill runs three subcommands:
+comments on lines. The pr-walkthrough skill runs three subcommands, and
+review_server.py reuses the message files and the waiting loop:
 
     serve_walkthrough.py serve DIR --open
         Serve DIR/WALKTHROUGH.html on 127.0.0.1 and open it in the browser.
@@ -27,12 +28,13 @@ the reader clicks "Finish review", then delivered together.
 
     {"status": "messages", "review_finished": false, "messages": [
         {"id": "m3", "kind": "question", "text": "...", "path": "src/a.py",
-         "line": 47, "step": 2, "point": "a"}]}
+         "line": 47, "step": 2, "point": "a", "finding": null}]}
     {"status": "closed"}
     {"status": "gone", "message": "..."}
 
-"path", "line", "step" and "point" say what the reader had selected, and are
-null when nothing was; "point" is the id of an approach point. A comment on
+"path", "line", "step", "point" and "finding" say what the reader had
+selected, and are null when nothing was; "point" is the id of an approach
+point of a walkthrough, and "finding" the id of a review finding. A comment on
 a deleted line carries "old_line" (its number at the base) instead of "line".
 "review_finished" is true when the batch ends a review round; it can be true
 with no messages, which means the reader approved the change.
@@ -76,6 +78,12 @@ FINISH_KIND = "finish"
 # holds the id of that comment.
 RETRACT_KIND = "retract"
 POSTABLE_KINDS = (QUESTION_KIND, COMMENT_KIND)
+# review_server.py adds these. A draft request asks Claude to write the pull
+# request review; a published record says the user created it on GitHub.
+DRAFT_REQUEST_KIND = "draft_request"
+PUBLISHED_KIND = "published"
+# Claude gets these as soon as they arrive; comments wait for "Finish review".
+IMMEDIATE_KINDS = (QUESTION_KIND, DRAFT_REQUEST_KIND, PUBLISHED_KIND)
 
 LOOPBACK_ADDRESS = "127.0.0.1"
 MAX_REQUEST_BYTES = 64 * 1024
@@ -100,8 +108,8 @@ class Message:
     kind is "question", "comment", "finish" or "retract". A retract record
     withdraws a pending comment, and its text holds that comment's id.
     path, line, step and point describe what the reader had selected; line
-    is a line number at the head revision, and point is the id of an
-    approach point. old_line is set instead of line when the reader selected
+    is a line number at the head revision, point is the id of an approach
+    point, and finding is the id of a review finding. old_line is set instead of line when the reader selected
     a line the range deleted, and numbers that line at the base revision.
     """
 
@@ -114,6 +122,7 @@ class Message:
     created_at: str
     point: str | None = None
     old_line: int | None = None
+    finding: str | None = None
 
 
 @dataclass(frozen=True)
@@ -151,6 +160,7 @@ def append_message(
     step: int | None = None,
     point: str | None = None,
     old_line: int | None = None,
+    finding: str | None = None,
 ) -> Message:
     """Store a message and return it with the id it was given.
 
@@ -168,6 +178,7 @@ def append_message(
         created_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         point=point,
         old_line=old_line,
+        finding=finding,
     )
     row = (json.dumps(asdict(message), ensure_ascii=False) + "\n").encode("utf-8")
     with (directory / MESSAGE_LOG_NAME).open("ab") as log_file:
@@ -211,7 +222,7 @@ def select_deliverable(directory: Path) -> Deliverable:
         message
         for message in messages
         if message.id not in delivered_ids
-        and (message.kind == QUESTION_KIND or message.id in finished_ids)
+        and (message.kind in IMMEDIATE_KINDS or message.id in finished_ids)
     )
     new_finish_ids = tuple(
         message.id
@@ -287,16 +298,18 @@ def build_thread(directory: Path) -> dict[str, Any]:
     return {"messages": entries, "page_version": page_version}
 
 
-def parse_posted_message(payload: Any) -> dict[str, Any]:
+def parse_posted_message(
+    payload: Any, allowed_kinds: Sequence[str] = POSTABLE_KINDS
+) -> dict[str, Any]:
     """Return the fields of a posted message; raise ValueError when one is malformed."""
     if not isinstance(payload, dict):
         raise ValueError("the body must be a JSON object")
     kind, text = payload.get("kind"), payload.get("text")
-    if kind not in POSTABLE_KINDS:
-        raise ValueError(f'"kind" must be one of {", ".join(POSTABLE_KINDS)}')
+    if kind not in allowed_kinds:
+        raise ValueError(f'"kind" must be one of {", ".join(allowed_kinds)}')
     if not isinstance(text, str) or not text.strip():
         raise ValueError('"text" must be a non-empty string')
-    for key in ("path", "point"):
+    for key in ("path", "point", "finding"):
         value = payload.get(key)
         if value is not None and not isinstance(value, str):
             raise ValueError(f'"{key}" must be a string')
@@ -312,6 +325,7 @@ def parse_posted_message(payload: Any) -> dict[str, Any]:
         "step": payload.get("step"),
         "point": payload.get("point"),
         "old_line": payload.get("old_line"),
+        "finding": payload.get("finding"),
     }
 
 
