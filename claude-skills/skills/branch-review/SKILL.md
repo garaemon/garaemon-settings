@@ -8,9 +8,9 @@ description: |
   review comments on specific file lines via GitHub API. When the branch has a
   pull request, its description is read as a hint to the author's intent and is
   reviewed too, so a description that misstates the change gets flagged.
-  Served from a local server, REVIEW.html also lets the user comment on each
-  finding in the browser and read Claude's replies, so the review becomes a
-  conversation.
+  Before posting, REVIEW.html is served from a local server so the user can
+  curate the findings in the browser: drop false positives, discuss a finding
+  with Claude, or ask for one Claude missed.
   The review can also be scoped to a narrower commit range: the last N commits, one
   commit, or an explicit range.
   Use this skill whenever the user wants a code review, says things like "review",
@@ -69,11 +69,11 @@ command runs without a permission prompt.
 | `render_review.py` | Checking `review.json` and rendering it into `REVIEW.md` and `REVIEW.html` (Step 4) |
 | `render_review_loop.py` | Rendering the `review.json` of every branch-review-loop iteration into one `REVIEW.md` and `REVIEW.html`; run by that skill, not by this one |
 | `render_walkthrough.py` | Rendering the `walkthrough.json` of the pr-walkthrough skill into `WALKTHROUGH.html`; run by that skill, not by this one |
-| `serve_walkthrough.py` | Serving `REVIEW.html` and relaying the user's comments on findings (Step 6); the pr-walkthrough skill serves `WALKTHROUGH.html` with it too |
+| `serve_walkthrough.py` | Serving `REVIEW.html` and relaying the user's comments on findings (Step 5); the pr-walkthrough skill serves `WALKTHROUGH.html` with it too |
 | `walkthrough_schema.py`, `walkthrough_diagram.py`, `json_fields.py` | Checking `walkthrough.json` and drawing its flowchart for `render_walkthrough.py`; not run directly |
 | `check_review_hook.py` | PostToolUse hook that checks `review.json` as soon as it is written; not run directly |
-| `list_commentable_lines.py` | Finding which lines can take an inline comment (Step 5) |
-| `post_review.py` | Validating and posting the review (Step 5) |
+| `list_commentable_lines.py` | Finding which lines can take an inline comment (Step 6) |
+| `post_review.py` | Validating and posting the review (Step 6) |
 | `commands.py` | Shared git/`gh` runners; not run directly |
 
 **Do not run `git` or `gh` directly.** Base resolution, GitHub host selection and
@@ -116,8 +116,8 @@ the agent that read the diff can answer them without reading it again.
 branch-review-loop is the exception. That skill runs every review in a
 subagent to keep the diffs out of its own context, and puts the marker line
 `branch-review: delegated reviewer` first in the subagent's prompt. When the
-prompt that invoked you carries that marker, run Steps 1-4 and skip Step 5,
-which the parent handles. Skip Step 6 as well.
+prompt that invoked you carries that marker, run Steps 1-4 and skip Steps 5
+and 6, which the parent handles.
 
 ### Step 1: Gather the diff
 
@@ -491,19 +491,93 @@ uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/render_review.p
 Fix `review.json` and run the render command again; do not edit `REVIEW.md`
 or `REVIEW.html` by hand, because the next run overwrites both.
 
-When reporting back, say which range you reviewed. Step 6 opens `REVIEW.html`
-in the browser; when it cannot run, tell the user where the file is so they
-can open it themselves. Both reports stay at the
+When reporting back, say which range you reviewed. Step 5 opens `REVIEW.html`
+in the browser. Both reports stay at the
 repository root as untracked files; when the repository's `.gitignore` does
 not list `/REVIEW.md` and `/REVIEW.html`, suggest adding them.
 
-### Step 5: PR integration
+### Step 5: Curate the review in the browser
+
+A delegated reviewer skips this step, like Step 6.
+
+Before anything reaches the pull request, let the user curate the findings on
+the page: drop false positives, question a finding, push back on it, or ask
+for one you missed. They write comments under findings, or on the whole
+review, click "Drop" on a finding they reject, and click "Finish review" to
+send everything to you together. Your replies appear under each comment.
+
+Keep the conversation state in a `review-session` directory of the
+scratchpad, next to `review.json`, never in the repository. Run this command
+**in the background** (`run_in_background: true`) with `timeout: 86400000`:
+
+```bash
+uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/serve_walkthrough.py serve <scratchpad>/review-session --page <repository root>/REVIEW.html --open
+```
+
+The command opens the page in the default browser and serves it on
+`127.0.0.1` until the page has been closed for 30 minutes. Tell the user the
+URL from its first line of output, `serving http://127.0.0.1:<port>/`, and that
+"Finish review" with no comment ends the curation.
+
+Then run this command in the background as well, with `timeout: 86400000`:
+
+```bash
+uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/serve_walkthrough.py wait <scratchpad>/review-session
+```
+
+The command exits when the user finishes a review round. Do not poll it, and
+do not ask the user to type in the chat; they may still talk to you there, and
+you answer them as usual. Read the JSON it prints:
+
+- `"status": "closed"`: the page is gone. Go on to Step 6.
+- `"status": "gone"` (exit status 2): the server died without cleaning up.
+  Tell the user, and serve the page again if they still want it.
+- `"status": "messages"` with no messages: the user is done curating. Go on
+  to Step 6.
+- `"status": "messages"` with comments: handle each comment, then run the
+  `wait` command again.
+
+Each comment carries `finding`, the id of the finding it is about, with that
+finding's `path` and `line`; all three are `null` for a comment on the whole
+review. Handle each comment by changing `review.json`, never the code under
+review, which may be someone else's branch:
+
+- **`Drop this finding.`**, the exact text of the Drop button: remove the
+  finding from `review.json`.
+- **A question**: answer it. Read the code again when you need to.
+- **Disagreement**: reconsider the finding against the code. Remove or
+  rewrite it when the user is right; keep it and give the evidence when you
+  still think it holds. Say plainly which you did.
+- **A request to add or reword a finding**: investigate what the user points
+  at, then add the finding under its category with the next free id, or
+  rewrite the existing one. When the investigation shows no problem, say why
+  and add nothing.
+
+Reply to every comment: write the reply as markdown into
+`<scratchpad>/review-session/reply-<id>.md`, and attach it:
+
+```bash
+uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/serve_walkthrough.py reply <scratchpad>/review-session --id <message id> --file <scratchpad>/review-session/reply-<id>.md
+```
+
+After the round, run `render_review.py` again when `review.json` changed. The
+open page then offers the user a reload. Comments stay under their findings,
+because the server keys them by finding id; comments on a removed finding
+move to the thread on the whole review. Reply text accepts the same markdown
+subset as `review.json`.
+
+When the session cannot keep a background command, or no browser can reach
+`127.0.0.1`, skip this step and tell the user where `REVIEW.html` is. The page
+opened from the file shows the review without the comment controls.
+
+### Step 6: PR integration
 
 A delegated reviewer skips this step, because only the parent can talk to the
 user. The reviewer stops after Step 4 and reports the `review.json` path.
 
-Start Step 6 before you ask the question below, so the user can read the page
-while they decide.
+Post the findings as they stand after Step 5: build the findings file from the
+current `review.json`, so a finding the user dropped never reaches the pull
+request.
 
 `gather_review_context.py` already reported whether a pull request exists, in the
 `pull_request` field of its `review range` block. If one exists, ask the user
@@ -573,66 +647,3 @@ Rules for building the findings file:
   the context a reader needs rather than referring to "the finding above".
 - **`event`**: leave it out. Only set `"APPROVE"` or `"REQUEST_CHANGES"` when
   the user explicitly asks for one.
-
-### Step 6: Discuss the review in the browser
-
-Serve `REVIEW.html` so the user can talk about each finding on the page, as
-in a code review tool: they write comments under findings, or on the whole
-review, and click "Finish review" to send them to you together. Your replies
-appear under each comment.
-
-Keep the conversation state in a `review-session` directory of the
-scratchpad, next to `review.json`, never in the repository. Run this command
-**in the background** (`run_in_background: true`) with `timeout: 86400000`:
-
-```bash
-uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/serve_walkthrough.py serve <scratchpad>/review-session --page <repository root>/REVIEW.html --open
-```
-
-The command opens the page in the default browser and serves it on
-`127.0.0.1` until the page has been closed for 30 minutes. Tell the user the
-URL from its first line of output, `serving http://127.0.0.1:<port>/`.
-
-Then run this command in the background as well, with `timeout: 86400000`:
-
-```bash
-uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/serve_walkthrough.py wait <scratchpad>/review-session
-```
-
-The command exits when the user finishes a review round. Do not poll it, and
-do not ask the user to type in the chat; they may still talk to you there, and
-you answer them as usual. Read the JSON it prints:
-
-- `"status": "closed"`: the page is gone. Stop the loop.
-- `"status": "gone"` (exit status 2): the server died without cleaning up.
-  Tell the user, and serve the page again if they still want it.
-- `"status": "messages"` with no messages: the user has no more comments on
-  the review. Say so in the chat and stop the loop.
-- `"status": "messages"` with comments: handle each comment, then run the
-  `wait` command again.
-
-Each comment carries `finding`, the id of the finding it is about, with that
-finding's `path` and `line`; all three are `null` for a comment on the whole
-review. For each comment:
-
-1. Decide what it asks. A question gets an answer. A disagreement gets a
-   judgment: reconsider the finding, and say plainly whether you keep it or
-   withdraw it. A request for a change gets the change, made in the working
-   tree. Do not commit, push, or post to GitHub unless the user asks.
-2. Write the reply as markdown into `<scratchpad>/review-session/reply-<id>.md`,
-   and attach it:
-
-   ```bash
-   uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/serve_walkthrough.py reply <scratchpad>/review-session --id <message id> --file <scratchpad>/review-session/reply-<id>.md
-   ```
-
-3. When the conversation changes the review, such as a withdrawn finding or
-   a corrected fix, update `review.json` and run `render_review.py` again.
-   The open page then offers the user a reload, and the comments stay under
-   their findings, because the server keys them by finding id.
-
-Reply text accepts the same markdown subset as `review.json`.
-
-When the session cannot keep a background command, or no browser can reach
-`127.0.0.1`, skip this step. The page opened from the file shows the review
-without the comment controls.
