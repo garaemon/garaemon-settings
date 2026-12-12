@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Serve WALKTHROUGH.html and carry the reader's messages to Claude and back.
+"""Serve a rendered page and carry the reader's messages to Claude and back.
 
-The page that render_walkthrough.py writes is static. Served by this script,
-it also lets the reader type: a question about an idea or a line, or review
-comments on lines. The pr-walkthrough skill runs three subcommands:
+The pages that render_walkthrough.py and render_review.py write are static.
+Served by this script, they also let the reader type: a question about an
+idea or a line, or review comments on lines and findings. The pr-walkthrough
+and branch-review skills run three subcommands:
 
-    serve_walkthrough.py serve DIR --open
-        Serve DIR/WALKTHROUGH.html on 127.0.0.1 and open it in the browser.
-        Runs until the page has been closed for a while, so start it in the
-        background.
+    serve_walkthrough.py serve DIR --open [--page PAGE]
+        Serve PAGE (default: DIR/WALKTHROUGH.html) on 127.0.0.1 and open it
+        in the browser. Runs until the page has been closed for a while, so
+        start it in the background.
 
     serve_walkthrough.py wait DIR
         Block until the reader sends something, then print it as JSON and
@@ -27,17 +28,19 @@ the reader clicks "Finish review", then delivered together.
 
     {"status": "messages", "review_finished": false, "messages": [
         {"id": "m3", "kind": "question", "text": "...", "path": "src/a.py",
-         "line": 47, "step": 2, "point": "a"}]}
+         "line": 47, "step": 2, "point": "a", "finding": null}]}
     {"status": "closed"}
     {"status": "gone", "message": "..."}
 
-"path", "line", "step" and "point" say what the reader had selected, and are
-null when nothing was; "point" is the id of an approach point. A comment on
+"path", "line", "step", "point" and "finding" say what the reader had
+selected, and are null when nothing was; "point" is the id of an approach
+point of a walkthrough, and "finding" the id of a review finding. A comment on
 a deleted line carries "old_line" (its number at the base) instead of "line".
 "review_finished" is true when the batch ends a review round; it can be true
 with no messages, which means the reader approved the change.
 
-Everything is kept as files in DIR, so the three subcommands share no process:
+Everything is kept as files in DIR, so the three subcommands share no process
+and PAGE may live elsewhere:
 messages.jsonl (written by serve), replies/ (written by reply), delivered.json
 (written by wait) and server.json (present while serve runs).
 """
@@ -100,8 +103,8 @@ class Message:
     kind is "question", "comment", "finish" or "retract". A retract record
     withdraws a pending comment, and its text holds that comment's id.
     path, line, step and point describe what the reader had selected; line
-    is a line number at the head revision, and point is the id of an
-    approach point. old_line is set instead of line when the reader selected
+    is a line number at the head revision, point is the id of an approach
+    point, and finding is the id of a review finding. old_line is set instead of line when the reader selected
     a line the range deleted, and numbers that line at the base revision.
     """
 
@@ -114,6 +117,7 @@ class Message:
     created_at: str
     point: str | None = None
     old_line: int | None = None
+    finding: str | None = None
 
 
 @dataclass(frozen=True)
@@ -151,6 +155,7 @@ def append_message(
     step: int | None = None,
     point: str | None = None,
     old_line: int | None = None,
+    finding: str | None = None,
 ) -> Message:
     """Store a message and return it with the id it was given.
 
@@ -168,6 +173,7 @@ def append_message(
         created_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         point=point,
         old_line=old_line,
+        finding=finding,
     )
     row = (json.dumps(asdict(message), ensure_ascii=False) + "\n").encode("utf-8")
     with (directory / MESSAGE_LOG_NAME).open("ab") as log_file:
@@ -260,12 +266,12 @@ def write_reply(directory: Path, message_id: str, text: str) -> None:
     reply_path.write_text(text, encoding="utf-8")
 
 
-def build_thread(directory: Path) -> dict[str, Any]:
+def build_thread(directory: Path, page_path: Path | None = None) -> dict[str, Any]:
     """Return what the page shows: each message, its reply as HTML, and its state.
 
     "pending" marks a comment whose review round the reader has not finished.
-    "page_version" changes whenever the page is rendered again, so an open
-    page can tell that it is stale.
+    "page_version" changes whenever page_path (default: the walkthrough page
+    in directory) is rendered again, so an open page can tell that it is stale.
     """
     messages = read_messages(directory)
     finished_ids = list_finished_ids(messages)
@@ -282,8 +288,8 @@ def build_thread(directory: Path) -> dict[str, Any]:
         )
         is_pending = message.kind == COMMENT_KIND and message.id not in finished_ids
         entries.append({**asdict(message), "reply_html": reply_html, "pending": is_pending})
-    page_path = directory / HTML_REPORT_NAME
-    page_version = str(page_path.stat().st_mtime_ns) if page_path.exists() else ""
+    served_page = page_path or directory / HTML_REPORT_NAME
+    page_version = str(served_page.stat().st_mtime_ns) if served_page.exists() else ""
     return {"messages": entries, "page_version": page_version}
 
 
@@ -296,7 +302,7 @@ def parse_posted_message(payload: Any) -> dict[str, Any]:
         raise ValueError(f'"kind" must be one of {", ".join(POSTABLE_KINDS)}')
     if not isinstance(text, str) or not text.strip():
         raise ValueError('"text" must be a non-empty string')
-    for key in ("path", "point"):
+    for key in ("path", "point", "finding"):
         value = payload.get(key)
         if value is not None and not isinstance(value, str):
             raise ValueError(f'"{key}" must be a string')
@@ -312,13 +318,15 @@ def parse_posted_message(payload: Any) -> dict[str, Any]:
         "step": payload.get("step"),
         "point": payload.get("point"),
         "old_line": payload.get("old_line"),
+        "finding": payload.get("finding"),
     }
 
 
 class WalkthroughRequestHandler(BaseHTTPRequestHandler):
-    """Serve the page and its message endpoints for one walkthrough directory."""
+    """Serve one page and the message endpoints of its state directory."""
 
     directory: Path
+    page_path: Path
     timeout = REQUEST_READ_TIMEOUT_SECONDS
 
     def log_message(self, format: str, *args: Any) -> None:
@@ -380,8 +388,8 @@ class WalkthroughRequestHandler(BaseHTTPRequestHandler):
         """Answer a GET request."""
         if not self.is_own_host():
             self.send_json(HTTPStatus.FORBIDDEN, {"error": "unexpected Host header"})
-        elif self.read_route() in ("/", f"/{HTML_REPORT_NAME}"):
-            page = (self.directory / HTML_REPORT_NAME).read_bytes()
+        elif self.read_route() in ("/", f"/{self.page_path.name}"):
+            page = self.page_path.read_bytes()
             self.send_body(HTTPStatus.OK, page, "text/html; charset=utf-8")
         elif self.read_route() == "/favicon.ico":
             # The page declares an empty inline icon; this answers browsers that
@@ -389,7 +397,7 @@ class WalkthroughRequestHandler(BaseHTTPRequestHandler):
             self.send_body(HTTPStatus.NO_CONTENT, b"", "image/x-icon")
         elif self.read_route() == "/thread":
             with self.server.state_lock:  # type: ignore[attr-defined]
-                thread = build_thread(self.directory)
+                thread = build_thread(self.directory, self.page_path)
             self.send_json(HTTPStatus.OK, thread)
         else:
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
@@ -457,13 +465,18 @@ class WalkthroughServer(ThreadingHTTPServer):
         self.last_request_time = time.monotonic()
 
 
-def create_server(directory: Path, port: int) -> WalkthroughServer:
+def create_server(directory: Path, port: int, page_path: Path | None = None) -> WalkthroughServer:
     """Return a server for the directory, bound to the loopback address only.
 
-    port 0 lets the operating system pick a free one.
+    page_path defaults to the walkthrough page in directory. port 0 lets the
+    operating system pick a free one.
     """
     # The handler class is the only place HTTPServer lets per-server state live.
-    handler = type("BoundHandler", (WalkthroughRequestHandler,), {"directory": directory})
+    handler = type(
+        "BoundHandler",
+        (WalkthroughRequestHandler,),
+        {"directory": directory, "page_path": page_path or directory / HTML_REPORT_NAME},
+    )
     server = WalkthroughServer((LOOPBACK_ADDRESS, port), handler)
     server.note_request()
     return server
@@ -474,11 +487,14 @@ def stop_on_signal(signal_number: int, frame: Any) -> None:
     raise KeyboardInterrupt
 
 
-def serve(directory: Path, port: int, idle_timeout: float, should_open_browser: bool) -> int:
+def serve(
+    directory: Path, page_path: Path, port: int, idle_timeout: float, should_open_browser: bool
+) -> int:
     """Serve the page until it has been closed for idle_timeout seconds."""
-    if not (directory / HTML_REPORT_NAME).is_file():
-        raise ValueError(f"{directory / HTML_REPORT_NAME} does not exist; render it first")
-    server = create_server(directory, port)
+    if not page_path.is_file():
+        raise ValueError(f"{page_path} does not exist; render it first")
+    directory.mkdir(parents=True, exist_ok=True)
+    server = create_server(directory, port, page_path)
     url = f"http://{LOOPBACK_ADDRESS}:{server.server_address[1]}/"
     info_path = directory / SERVER_INFO_NAME
     info_path.write_text(json.dumps({"url": url, "pid": os.getpid()}), encoding="utf-8")
@@ -542,7 +558,10 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
     serve_parser = subparsers.add_parser("serve", help="serve the page")
-    serve_parser.add_argument("directory", help=f"directory holding {HTML_REPORT_NAME}")
+    serve_parser.add_argument("directory", help="directory that keeps the messages and replies")
+    serve_parser.add_argument(
+        "--page", help=f"page to serve (default: {HTML_REPORT_NAME} in the directory)"
+    )
     serve_parser.add_argument("--port", type=int, default=0, help="port (default: any free one)")
     serve_parser.add_argument(
         "--idle-timeout", type=float, default=DEFAULT_IDLE_TIMEOUT_SECONDS,
@@ -563,7 +582,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     directory = Path(args.directory)
     try:
         if args.command == "serve":
-            return serve(directory, args.port, args.idle_timeout, args.open)
+            page_path = Path(args.page) if args.page else directory / HTML_REPORT_NAME
+            return serve(directory, page_path, args.port, args.idle_timeout, args.open)
         if args.command == "wait":
             result = wait_for_messages(directory)
             print(json.dumps(result, ensure_ascii=False, indent=2))
