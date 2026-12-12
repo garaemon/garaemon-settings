@@ -116,6 +116,9 @@ from walkthrough_diagram import format_point_key, render_diagram_svg
 from walkthrough_schema import validate_walkthrough
 
 TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "templates" / "walkthrough.html"
+# Pages inline the files of this directory, so each page stays one file that
+# opens without a server.
+SHARED_TEMPLATE_DIRECTORY = TEMPLATE_PATH.parent / "shared"
 HTML_REPORT_NAME = "WALKTHROUGH.html"
 
 # A longer excerpt reads as a file dump, not as one step of an explanation.
@@ -1045,8 +1048,16 @@ def render_html_page(
         "file_sections": render_file_sections(walkthrough, snapshot, coverages, context),
         "skipped_group": render_skipped_group(coverages),
         "generated_at": escape_html(generated_at),
+        **read_shared_parts(),
     }
     return substitute_template(template_text, values)
+
+
+def read_shared_parts(directory: Path = SHARED_TEMPLATE_DIRECTORY) -> dict[str, str]:
+    """Return the template values that inline the shared diff styles."""
+    return {
+        "diff_css": (directory / "diff.css").read_text(encoding="utf-8").rstrip("\n"),
+    }
 
 
 def read_template(template_path: Path = TEMPLATE_PATH) -> str:

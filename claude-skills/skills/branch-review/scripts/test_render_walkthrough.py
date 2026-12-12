@@ -497,6 +497,9 @@ class RenderHtmlPageTest(unittest.TestCase):
     def test_should_fill_every_template_placeholder(self) -> None:
         self.assertNotIn("${", render_sample_page())
 
+    def test_should_inline_the_shared_diff_styles(self) -> None:
+        self.assertIn("table.diff.split col { width: 50%; }", render_sample_page())
+
     def test_should_write_a_standalone_document(self) -> None:
         self.assertIn("<!doctype html>", render_sample_page())
 
