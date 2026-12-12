@@ -256,6 +256,11 @@ class HttpTest(SessionTestCase):
     def test_should_serve_the_page(self) -> None:
         self.assertIn("<title>", self.request("/").body)
 
+    def test_should_offer_split_and_unified_layouts(self) -> None:
+        page = self.request("/").body
+
+        self.assertTrue('id="view-split"' in page and 'id="view-unified"' in page)
+
     def test_should_serve_the_diff_as_json(self) -> None:
         self.assertEqual(json.loads(self.request("/diff").body), {"files": []})
 

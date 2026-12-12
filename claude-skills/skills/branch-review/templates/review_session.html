@@ -84,8 +84,17 @@ section.box h2 { margin: 0 0 8px; font-size: 1em; }
 .file-header .delta { color: var(--text-2); font-weight: 400; }
 table.diff { width: 100%; border-collapse: collapse; table-layout: fixed; }
 table.diff td { padding: 0 8px; vertical-align: top; }
-table.diff td.number { width: 52px; color: var(--text-2); text-align: right; user-select: none; cursor: pointer; }
-table.diff td.number:hover { color: var(--accent); text-decoration: underline; }
+table.diff td.number { width: 52px; color: var(--text-2); text-align: right; user-select: none; }
+table.diff td.number.commentable { cursor: pointer; }
+table.diff td.number.commentable:hover { color: var(--accent); text-decoration: underline; }
+table.diff.split td.code { border-right: 1px solid var(--line); }
+table.diff.split td.code:last-child { border-right: 0; }
+table.diff.split td.add { background: var(--add); }
+table.diff.split td.delete { background: var(--delete); }
+table.diff.split td.empty { background: var(--surface-2); }
+.view-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.view-toggle button { padding: 3px 10px; border: 0; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.view-toggle button.active { background: var(--accent); color: var(--accent-text); }
 table.diff td.sign { width: 18px; color: var(--text-2); user-select: none; }
 table.diff td.code { white-space: pre-wrap; overflow-wrap: anywhere; }
 tr.add td { background: var(--add); }
@@ -123,6 +132,10 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
 <span class="meta" id="meta"></span>
 <span class="spacer"></span>
 <span id="status"></span>
+<span class="view-toggle" role="group" aria-label="Diff layout">
+<button type="button" id="view-split">Split</button>
+<button type="button" id="view-unified">Unified</button>
+</span>
 <button type="button" class="button" id="send-comments" disabled>Send comments</button>
 <button type="button" class="button secondary" id="request-draft" disabled>Ask Claude for the PR draft</button>
 </header>
@@ -160,8 +173,24 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
   const session = {
     isAlive: true, files: [], state: null, lastStateText: null, pollTimer: null,
     isDraftRequested: false, requestedDraftVersion: null, seenDraftVersion: null,
-    openComposeKey: null,
+    openComposeKey: null, viewMode: readViewMode(),
   };
+
+  function readViewMode() {
+    try {
+      return window.localStorage.getItem("review-session-view") === "unified" ? "unified" : "split";
+    } catch (error) {
+      return "split";
+    }
+  }
+
+  function setViewMode(mode) {
+    session.viewMode = mode;
+    try { window.localStorage.setItem("review-session-view", mode); } catch (error) { /* storage blocked */ }
+    findById("view-split").classList.toggle("active", mode === "split");
+    findById("view-unified").classList.toggle("active", mode === "unified");
+    if (session.state) { renderReview(); }
+  }
 
   function findById(id) { return document.getElementById(id); }
 
@@ -364,38 +393,103 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     return keys;
   }
 
-  // Lines carry head-side numbers; a deleted line has none and takes no
-  // comment, because GitHub anchors every comment of the draft on the head.
+  function buildSplitHalf(row, diffLine, side) {
+    if (!diffLine) {
+      row.appendChild(createElement("td", "number empty"));
+      row.appendChild(createElement("td", "code empty"));
+      return;
+    }
+    const number = side === "old" ? diffLine.old_line : diffLine.new_line;
+    const kind = diffLine.kind === "context" ? "" : " " + diffLine.kind;
+    row.appendChild(createElement("td", "number" + kind, number));
+    row.appendChild(createElement("td", "code" + kind, diffLine.text));
+  }
+
+  function buildSplitRow(left, right) {
+    const row = createElement("tr", "split-row");
+    buildSplitHalf(row, left, "old");
+    buildSplitHalf(row, right, "new");
+    return row;
+  }
+
+  // Pairs each run of deleted lines with the run of added lines that
+  // follows it, so a changed line shows its old text beside its new text.
+  function pairSplitLines(lines) {
+    const pairs = [];
+    let index = 0;
+    while (index < lines.length) {
+      if (lines[index].kind === "context") {
+        pairs.push({ left: lines[index], right: lines[index] });
+        index += 1;
+        continue;
+      }
+      const deleted = [];
+      const added = [];
+      while (index < lines.length && lines[index].kind === "delete") { deleted.push(lines[index]); index += 1; }
+      while (index < lines.length && lines[index].kind === "add") { added.push(lines[index]); index += 1; }
+      for (let offset = 0; offset < Math.max(deleted.length, added.length); offset += 1) {
+        pairs.push({ left: deleted[offset] || null, right: added[offset] || null });
+      }
+    }
+    return pairs;
+  }
+
+  // Each display row names the head-side line it ends on, which is where its
+  // findings and comments attach; a row that shows only deleted text has none.
+  function listDisplayRows(diffFile) {
+    if (session.viewMode === "split") {
+      return pairSplitLines(diffFile.lines).map(function (pair) {
+        return { element: buildSplitRow(pair.left, pair.right), newLine: pair.right ? pair.right.new_line : null };
+      });
+    }
+    return diffFile.lines.map(function (diffLine) {
+      return { element: buildDiffRow(diffLine), newLine: diffLine.new_line };
+    });
+  }
+
+  // GitHub anchors every comment of the draft on the head side, so only a
+  // head-side line number opens a comment box.
+  function makeLineCommentable(displayRow, path) {
+    const cells = displayRow.element.querySelectorAll("td.number");
+    const commentable = session.viewMode === "split" ? [cells[cells.length - 1]] : Array.prototype.slice.call(cells);
+    commentable.forEach(function (cell) {
+      if (!cell || cell.classList.contains("empty")) { return; }
+      cell.classList.add("commentable");
+      cell.title = "Comment on this line";
+      cell.addEventListener("click", function () {
+        session.openComposeKey = "line:" + path + ":" + displayRow.newLine;
+        renderReview();
+      });
+    });
+  }
+
+  function buildGapRow() {
+    const gap = createElement("tr", "gap");
+    const cell = createElement("td", "", "⋯");
+    cell.colSpan = 4;
+    gap.appendChild(cell);
+    return gap;
+  }
+
   function buildDiffTable(diffFile, findingsByLine) {
-    const table = createElement("table", "diff");
+    const table = createElement("table", "diff " + session.viewMode);
     const lineKeys = listLineCommentKeys(diffFile.path);
     let previousNewLine = null;
-    diffFile.lines.forEach(function (diffLine) {
-      if (diffLine.new_line !== null && previousNewLine !== null && diffLine.new_line > previousNewLine + 1) {
-        const gap = createElement("tr", "gap");
-        const cell = createElement("td", "", "⋯");
-        cell.colSpan = 4;
-        gap.appendChild(cell);
-        table.appendChild(gap);
+    listDisplayRows(diffFile).forEach(function (displayRow) {
+      const newLine = displayRow.newLine;
+      if (newLine !== null && previousNewLine !== null && newLine > previousNewLine + 1) { table.appendChild(buildGapRow()); }
+      if (newLine !== null) {
+        previousNewLine = newLine;
+        makeLineCommentable(displayRow, diffFile.path);
       }
-      if (diffLine.new_line !== null) { previousNewLine = diffLine.new_line; }
-      const row = buildDiffRow(diffLine);
-      if (diffLine.new_line !== null) {
-        row.querySelectorAll("td.number").forEach(function (cell) {
-          cell.title = "Comment on this line";
-          cell.addEventListener("click", function () {
-            session.openComposeKey = "line:" + diffFile.path + ":" + diffLine.new_line;
-            renderReview();
-          });
-        });
-      }
-      table.appendChild(row);
-      if (diffLine.new_line === null) { return; }
-      (findingsByLine[diffLine.new_line] || []).forEach(function (finding) {
+      table.appendChild(displayRow.element);
+      if (newLine === null) { return; }
+      (findingsByLine[newLine] || []).forEach(function (finding) {
         table.appendChild(buildAttachedRow(buildFindingCard(finding)));
       });
-      const key = "line:" + diffFile.path + ":" + diffLine.new_line;
-      if (lineKeys[key]) { table.appendChild(buildAttachedRow(buildLineThreadCard(diffFile.path, diffLine.new_line))); }
+      if (lineKeys["line:" + diffFile.path + ":" + newLine]) {
+        table.appendChild(buildAttachedRow(buildLineThreadCard(diffFile.path, newLine)));
+      }
     });
     return table;
   }
@@ -636,6 +730,9 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
       render();
     }).catch(reportFailure);
   });
+  findById("view-split").addEventListener("click", function () { setViewMode("split"); });
+  findById("view-unified").addEventListener("click", function () { setViewMode("unified"); });
+  setViewMode(session.viewMode);
   findById("tab-review").addEventListener("click", function () { showView("review"); });
   findById("tab-draft").addEventListener("click", function () { showView("draft"); });
 
