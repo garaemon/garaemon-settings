@@ -4,13 +4,14 @@ description: |
   Review code changes on the current branch against the branch they merge into
   (the pull request's base branch when one is open, so stacked PRs review only their
   own changes; the repository default branch otherwise), producing REVIEW.md and
-  REVIEW.html (with a summary of every finding at the top) and posting inline
-  review comments on specific file lines via GitHub API. When the branch has a
+  REVIEW.html (with a summary of every finding at the top). When the branch has a
   pull request, its description is read as a hint to the author's intent and is
   reviewed too, so a description that misstates the change gets flagged.
-  Before posting, REVIEW.html is served from a local server so the user can
-  curate the findings in the browser: drop false positives, discuss a finding
-  with Claude, or ask for one Claude missed.
+  A local review server then shows every finding at its line of the diff, so
+  the user can discuss the findings with Claude, drop false positives, and ask
+  for ones Claude missed. Claude writes the pull request review as a draft, and
+  the user's own click in the page creates it on GitHub as a pending review,
+  which the user reads and submits there.
   The review can also be scoped to a narrower commit range: the last N commits, one
   commit, or an explicit range.
   Use this skill whenever the user wants a code review, says things like "review",
@@ -19,7 +20,7 @@ description: |
   when the user asks to review a specific PR by number, or a specific commit range with
   phrases like "最後のコミットだけレビュー", "直近3コミットをレビュー",
   "review the last commit", "review commits abc123..def456".
-allowed-tools: Bash(uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/gather_review_context.py:*), Bash(uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/render_review.py:*), Bash(uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/list_commentable_lines.py:*), Bash(uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/post_review.py:*), Bash(uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/serve_walkthrough.py:*)
+allowed-tools: Bash(uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/gather_review_context.py:*), Bash(uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/render_review.py:*), Bash(uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/list_commentable_lines.py:*), Bash(uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.py:*)
 # Claude Code expands ${CLAUDE_SKILL_DIR} in the markdown body and in
 # allowed-tools only, never in hook commands, so the hook locates the skill
 # through its install path and does nothing where that path is absent.
@@ -69,11 +70,12 @@ command runs without a permission prompt.
 | `render_review.py` | Checking `review.json` and rendering it into `REVIEW.md` and `REVIEW.html` (Step 4) |
 | `render_review_loop.py` | Rendering the `review.json` of every branch-review-loop iteration into one `REVIEW.md` and `REVIEW.html`; run by that skill, not by this one |
 | `render_walkthrough.py` | Rendering the `walkthrough.json` of the pr-walkthrough skill into `WALKTHROUGH.html`; run by that skill, not by this one |
-| `serve_walkthrough.py` | Serving `REVIEW.html` and relaying the user's comments on findings (Step 5); the pr-walkthrough skill serves `WALKTHROUGH.html` with it too |
+| `review_server.py` | Serving the review session, relaying the user's comments, and checking the pull request draft (Steps 5-6) |
+| `serve_walkthrough.py` | Serving `WALKTHROUGH.html` and relaying the reader's questions and review comments; run by the pr-walkthrough skill, not by this one |
 | `walkthrough_schema.py`, `walkthrough_diagram.py`, `json_fields.py` | Checking `walkthrough.json` and drawing its flowchart for `render_walkthrough.py`; not run directly |
 | `check_review_hook.py` | PostToolUse hook that checks `review.json` as soon as it is written; not run directly |
 | `list_commentable_lines.py` | Finding which lines can take an inline comment (Step 6) |
-| `post_review.py` | Validating and posting the review (Step 6) |
+| `post_review.py` | Creating a draft as a pending review; the review server runs it when the user clicks, never you |
 | `commands.py` | Shared git/`gh` runners; not run directly |
 
 **Do not run `git` or `gh` directly.** Base resolution, GitHub host selection and
@@ -491,56 +493,66 @@ uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/render_review.p
 Fix `review.json` and run the render command again; do not edit `REVIEW.md`
 or `REVIEW.html` by hand, because the next run overwrites both.
 
-When reporting back, say which range you reviewed. Step 5 opens `REVIEW.html`
-in the browser. Both reports stay at the
+When reporting back, say which range you reviewed. Both reports stay at the
 repository root as untracked files; when the repository's `.gitignore` does
 not list `/REVIEW.md` and `/REVIEW.html`, suggest adding them.
 
-### Step 5: Curate the review in the browser
+### Step 5: Discuss the review beside the diff
 
-A delegated reviewer skips this step, like Step 6.
+A delegated reviewer skips Steps 5 and 6, because only the parent can talk to
+the user. The reviewer stops after Step 4 and reports the `review.json` path.
 
-Before anything reaches the pull request, let the user curate the findings on
-the page: drop false positives, question a finding, push back on it, or ask
-for one you missed. They write comments under findings, or on the whole
-review, click "Drop" on a finding they reject, and click "Finish review" to
-send everything to you together. Your replies appear under each comment.
+Serve the review session, so the user reads every finding at its line of the
+diff and talks to you about it. On the page the user can:
 
-Keep the conversation state in a `review-session` directory of the
-scratchpad, next to `review.json`, never in the repository. Run this command
+- reply to a finding, or click "Drop" to reject it,
+- click a line number of the diff to comment on that line,
+- comment on the whole review, for example to ask for something you missed,
+- click "Send comments" to send the comments to you together, and
+- click "Ask Claude for the PR draft" once the findings look right.
+
+Keep the session in a `review-session` directory of the scratchpad, next to
+`review.json`, never in the repository. Take `<base>` and `<head>` from the
+first word of `from:` and `to:` in the `review range` block. Run this command
 **in the background** (`run_in_background: true`) with `timeout: 86400000`:
 
 ```bash
-uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/serve_walkthrough.py serve <scratchpad>/review-session --page <repository root>/REVIEW.html --open
+uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.py serve <scratchpad>/review-session --review <scratchpad>/review.json --base <base> --head <head> --open
 ```
 
 The command opens the page in the default browser and serves it on
 `127.0.0.1` until the page has been closed for 30 minutes. Tell the user the
-URL from its first line of output, `serving http://127.0.0.1:<port>/`, and that
-"Finish review" with no comment ends the curation.
+URL from its first line of output, `serving http://127.0.0.1:<port>/`. A
+`NOTE` that it found no pull request means the page can discuss the review
+but cannot create one; tell the user.
 
 Then run this command in the background as well, with `timeout: 86400000`:
 
 ```bash
-uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/serve_walkthrough.py wait <scratchpad>/review-session
+uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.py wait <scratchpad>/review-session
 ```
 
-The command exits when the user finishes a review round. Do not poll it, and
-do not ask the user to type in the chat; they may still talk to you there, and
-you answer them as usual. Read the JSON it prints:
+The command exits when the user sends something. Do not poll it, and do not
+ask the user to type in the chat; they may still talk to you there, and you
+answer them as usual. Read the JSON it prints:
 
-- `"status": "closed"`: the page is gone. Go on to Step 6.
+- `"status": "closed"`: the page is gone. Stop the loop.
 - `"status": "gone"` (exit status 2): the server died without cleaning up.
-  Tell the user, and serve the page again if they still want it.
-- `"status": "messages"` with no messages: the user is done curating. Go on
-  to Step 6.
-- `"status": "messages"` with comments: handle each comment, then run the
+  Tell the user, and serve the session again if they still want it.
+- `"status": "messages"`: handle every message by its `kind`, then run the
   `wait` command again.
 
-Each comment carries `finding`, the id of the finding it is about, with that
-finding's `path` and `line`; all three are `null` for a comment on the whole
-review. Handle each comment by changing `review.json`, never the code under
-review, which may be someone else's branch:
+| `kind` | What it means | What you do |
+| --- | --- | --- |
+| `comment` | A comment from a round the user sent | Answer it, as below |
+| `draft_request` | The user wants the pull request review | Write the draft (Step 6) |
+| `published` | The user created the pending review; `text` is its URL | Tell the user to submit it on GitHub, and stop the loop |
+
+A comment carries `finding`, the id of the finding it is about, and that
+finding's `path` and `line`. A comment on a diff line carries only `path` and
+`line`, and a comment on the whole review carries none of the three. Handle
+each comment by changing `review.json`, never the code under review, which is
+often someone else's branch:
 
 - **`Drop this finding.`**, the exact text of the Drop button: remove the
   finding from `review.json`.
@@ -548,50 +560,38 @@ review, which may be someone else's branch:
 - **Disagreement**: reconsider the finding against the code. Remove or
   rewrite it when the user is right; keep it and give the evidence when you
   still think it holds. Say plainly which you did.
-- **A request to add or reword a finding**: investigate what the user points
-  at, then add the finding under its category with the next free id, or
-  rewrite the existing one. When the investigation shows no problem, say why
-  and add nothing.
+- **A comment on a line, or a request to add or reword a finding**:
+  investigate what the user points at, then add a finding under its category
+  with the next free id, or rewrite the existing one. When the investigation
+  shows no problem, say why and add nothing.
 
 Reply to every comment: write the reply as markdown into
 `<scratchpad>/review-session/reply-<id>.md`, and attach it:
 
 ```bash
-uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/serve_walkthrough.py reply <scratchpad>/review-session --id <message id> --file <scratchpad>/review-session/reply-<id>.md
+uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.py reply <scratchpad>/review-session --id <message id> --file <scratchpad>/review-session/reply-<id>.md
 ```
 
-After the round, run `render_review.py` again when `review.json` changed. The
-open page then offers the user a reload. Comments stay under their findings,
-because the server keys them by finding id; comments on a removed finding
-move to the thread on the whole review. Reply text accepts the same markdown
-subset as `review.json`.
+The page reads `review.json` on every poll, so an edit shows within seconds.
+Run `render_review.py` again after the round, so `REVIEW.md` and `REVIEW.html`
+match. Comments on a removed finding move to the thread on the whole review.
+Reply text accepts the same markdown subset as `review.json`.
 
 When the session cannot keep a background command, or no browser can reach
-`127.0.0.1`, skip this step and tell the user where `REVIEW.html` is. The page
-opened from the file shows the review without the comment controls.
+`127.0.0.1`, skip Steps 5 and 6 and tell the user where `REVIEW.html` is.
 
-### Step 6: PR integration
+### Step 6: Write the pull request draft
 
-A delegated reviewer skips this step, because only the parent can talk to the
-user. The reviewer stops after Step 4 and reports the `review.json` path.
+**You never post to GitHub.** You write the draft; the user reads it on the
+page and clicks "Create pending review on GitHub". The server then creates it
+as a *pending* review, which only the user can see until they open it on
+GitHub and click "Submit review". The server refuses a draft that names an
+`event`, a draft that changed after the page showed it, and a second review
+from the same session.
 
-Post the findings as they stand after Step 5: build the findings file from the
-current `review.json`, so a finding the user dropped never reaches the pull
-request.
-
-`gather_review_context.py` already reported whether a pull request exists, in the
-`pull_request` field of its `review range` block. If one exists, ask the user
-in the review language:
-
-> REVIEW.md と REVIEW.html を作成しました。このブランチにPR (#N) があります。PRにインラインレビューコメントを投稿しますか?
-
-If the user confirms, post the review as **inline comments on specific file lines**
-using the GitHub Pull Request Review API. Do NOT post without confirmation.
-
-#### How to post inline review comments
-
-Write the findings to a JSON file, then let the script validate and post it.
-Write the file to the scratchpad directory, not the user's project.
+When a `draft_request` arrives, write `<scratchpad>/review-session/draft.json`
+from the findings as they stand in `review.json`, so a finding the user
+dropped never reaches the pull request:
 
 ```json
 {
@@ -606,20 +606,18 @@ Write the file to the scratchpad directory, not the user's project.
 }
 ```
 
-Validate first, then post once it is clean:
+Then check every anchor against the pull request diff, and fix the draft until
+the check passes:
 
 ```bash
-uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/post_review.py findings.json --dry-run
-uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/post_review.py findings.json
+uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.py check-draft <scratchpad>/review-session
 ```
 
-`post_review.py` fills in `side` and `event`, checks every anchor against the
-pull request diff, and refuses to post if any is bad, naming the offending
-anchor and the nearest usable line, because GitHub rejects the whole review on
-one bad anchor.
+The page shows the new draft within seconds. Tell the user in the chat that
+it is ready. When the user asks for changes, they send comments as in Step 5;
+answer them, rewrite `draft.json`, and check it again.
 
-To pick anchors while you are still writing findings, ask which lines are
-available:
+To pick anchors, ask which lines are available:
 
 ```bash
 uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/list_commentable_lines.py
@@ -636,14 +634,16 @@ pull request, or a line a later commit changed back, has nowhere to anchor.
 Move such findings to the top-level `body`, together with cross-cutting
 concerns such as PR size.
 
-Rules for building the findings file:
+Rules for building the draft:
 
 - **`line`**: a line on the HEAD side of the diff; added and context lines
   inside a hunk are both anchorable. If a finding refers to a line outside the
   diff, move it to the nearest changed line in the same file, or to `body`.
 - **`body`**: use the heading format `### N-N. Short description`, followed by
-  the explanation copied from the finding's `body` in `review.json`. Keep each
-  comment self-contained -- reviewers may read them individually, so repeat
-  the context a reader needs rather than referring to "the finding above".
-- **`event`**: leave it out. Only set `"APPROVE"` or `"REQUEST_CHANGES"` when
-  the user explicitly asks for one.
+  the explanation from the finding's `body` in `review.json`, polished for the
+  author: drop remarks meant for the user, such as notes from your
+  conversation. Keep each comment self-contained -- reviewers may read them
+  individually, so repeat the context a reader needs rather than referring to
+  "the finding above".
+- **`event`**: never add one. Approving or requesting changes is the user's
+  decision, made with "Submit review" on GitHub.
