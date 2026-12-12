@@ -514,7 +514,7 @@ def render_html(report):
 
 
 def parse_args(argv):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument("--dir", default=str(DEFAULT_DIRECTORY),
                         help="stats directory (default: %(default)s)")
     parser.add_argument("--days", type=int, default=None,

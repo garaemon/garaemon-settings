@@ -440,10 +440,13 @@ def write_daily_note(daily_file: Path, day: date, session_id: str, entry: str) -
 def write_worklog(hook_input: dict, now: datetime | None = None) -> None:
     """Summarizes the session in the hook input and logs it for the day of `now`.
 
-    `now` defaults to the current local time; tests pass a fixed time.
+    `now` defaults to the current local time; tests pass a fixed time, which
+    must carry a time zone. Raises ValueError for a naive `now`.
     """
     current_time = now or datetime.now().astimezone()
     local_timezone = current_time.tzinfo
+    if local_timezone is None:
+        raise ValueError(f"now must carry a time zone: {current_time}")
     today = current_time.date()
     transcript_path = Path(hook_input.get("transcript_path", ""))
     if not transcript_path.is_file():

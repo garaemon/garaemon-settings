@@ -144,12 +144,21 @@ class SplitUpstreamReferenceTest(unittest.TestCase):
         self.assertEqual(split_upstream_reference("main", "feature"), ("origin", "feature"))
 
 
+def read_field(value: object, *keys: str) -> object:
+    """Return the value under keys in nested JSON objects; fail when one is missing."""
+    for key in keys:
+        if not isinstance(value, dict):
+            raise AssertionError(f"no object holds {key!r}: {value!r}")
+        value = value[key]
+    return value
+
+
 class SelectOpenPullRequestTest(unittest.TestCase):
     """select_open_pull_request reads one pull request out of a REST response."""
 
     def test_returns_the_only_pull_request(self) -> None:
         payload = build_payload(build_pull_request(7))
-        self.assertEqual(select_open_pull_request(payload)["number"], 7)
+        self.assertEqual(read_field(select_open_pull_request(payload), "number"), 7)
 
     def test_returns_none_for_an_empty_list(self) -> None:
         self.assertIsNone(select_open_pull_request("[]"))
@@ -168,13 +177,13 @@ class SelectOpenPullRequestTest(unittest.TestCase):
         # GitHub can list more than one open pull request for a head branch;
         # the most recently opened one is the branch's current review.
         payload = build_payload(build_pull_request(3), build_pull_request(9))
-        self.assertEqual(select_open_pull_request(payload)["number"], 9)
+        self.assertEqual(read_field(select_open_pull_request(payload), "number"), 9)
 
     def test_drops_a_pull_request_missing_a_field_the_review_reads(self) -> None:
         # The caller indexes html_url and base.ref, so an entry without them
         # must not be selected.
         payload = build_payload('{"number": 9}', build_pull_request(3))
-        self.assertEqual(select_open_pull_request(payload)["number"], 3)
+        self.assertEqual(read_field(select_open_pull_request(payload), "number"), 3)
 
     def test_returns_none_when_every_entry_is_incomplete(self) -> None:
         self.assertIsNone(select_open_pull_request('[{"number": 9}]'))
@@ -217,7 +226,7 @@ class ReadOpenPullRequestTest(unittest.TestCase):
         pull_request, calls = self.run_lookup(
             {origin_path: build_payload(build_pull_request(7, "fork/repo"))}
         )
-        self.assertEqual(pull_request["number"], 7)
+        self.assertEqual(read_field(pull_request, "number"), 7)
 
     def test_does_not_ask_for_a_parent_when_origin_answers(self) -> None:
         # The parent lookup costs another API round trip, so it only runs when
@@ -236,7 +245,7 @@ class ReadOpenPullRequestTest(unittest.TestCase):
                 parent_path: build_payload(build_pull_request(12, "upstream/repo")),
             }
         )
-        self.assertEqual(pull_request["base"]["repo"]["full_name"], "upstream/repo")
+        self.assertEqual(read_field(pull_request, "base", "repo", "full_name"), "upstream/repo")
 
     def test_returns_none_when_the_repository_is_no_fork(self) -> None:
         pull_request, calls = self.run_lookup({})

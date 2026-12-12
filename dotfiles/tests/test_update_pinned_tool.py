@@ -30,6 +30,8 @@ def load_script_module():
     spec = importlib.util.spec_from_file_location(
         "update_pinned_tool", SCRIPT_PATH
     )
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {SCRIPT_PATH}")
     module = importlib.util.module_from_spec(spec)
     sys.modules["update_pinned_tool"] = module
     spec.loader.exec_module(module)

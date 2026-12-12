@@ -1,4 +1,6 @@
 # percol_rc.py
+# percol evaluates this rc file with a `percol` object already in scope.
+# pyright: reportUndefinedVariable=false
 # X / _ / X
 #percol.view.PROMPT  = ur'<bold><yellow>Yes, Master?</yellow></bold> %q'
 

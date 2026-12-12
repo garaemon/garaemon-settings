@@ -265,7 +265,9 @@ class LayoutDiagramTest(unittest.TestCase):
         layout = layout_diagram(build_grid_diagram({"a": (0, 0), "b": (1, 0)}, [("a", "b")]))
         gap = layout.nodes[1].box.left - layout.nodes[0].box.right
 
-        self.assertGreaterEqual(gap, layout.edges[0].label_box.right - layout.edges[0].label_box.left)
+        label_box = layout.edges[0].label_box
+        assert label_box is not None
+        self.assertGreaterEqual(gap, label_box.right - label_box.left)
 
     def test_should_keep_every_label_off_every_node(self) -> None:
         layout = layout_diagram(build_grid_diagram(CROWDED_CELLS, CROWDED_EDGES))
@@ -340,7 +342,7 @@ class RenderDiagramSvgTest(unittest.TestCase):
     def test_should_fill_arrowhead_with_current_color(self) -> None:
         marker = re.search(r"<marker .*?</marker>", self.render(), re.DOTALL)
 
-        self.assertIn('fill="currentColor"', marker.group(0))
+        self.assertIn('fill="currentColor"', marker.group(0) if marker else "")
 
     def test_should_point_every_edge_at_the_marker(self) -> None:
         self.assertEqual(self.render().count('marker-end="url(#diagram-arrow)"'), 2)
