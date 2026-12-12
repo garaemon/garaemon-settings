@@ -615,7 +615,9 @@ ${note_store}
 <dialog id="lightbox" aria-labelledby="lightbox-caption"><div class="dialog-head"><p id="lightbox-caption"></p><button type="button" class="quiet-button" data-close>Close</button></div><img id="lightbox-image" alt=""></dialog>
 <dialog id="diagram-dialog" aria-label="Flowchart"><div class="dialog-head"><h2>How the ideas connect</h2><button type="button" class="quiet-button" data-close>Close</button></div><div id="diagram-dialog-slot"></div></dialog>
 
+${conversation_script}
 <script type="module">
+/* global postJson, fetchThreadText */
 // A module script runs in strict mode with its own scope, so the page needs
 // no wrapper function to keep its names out of the global object.
 const REVERT_DELAY_MS = 350;
@@ -1651,16 +1653,6 @@ function updateSendButtons() {
 
 // Rejects with isRefused set when the server answered with an error status;
 // only a request that never got an answer means the server is gone.
-function postJson(path, payload) {
-  return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
-    .then((response) => response.json().catch(() => ({})).then((body) => {
-      if (response.ok) { return body; }
-      const refusal = new Error(body.error || "HTTP " + response.status);
-      refusal.isRefused = true;
-      throw refusal;
-    }));
-}
-
 // Shows a refusal next to the control that sent the request and keeps
 // Ask and Review usable; a failed connection turns them off.
 function handlePostFailure(error, stateElement) {
@@ -1819,9 +1811,7 @@ function noteUnreadReplies(messages) {
 
 function refreshThread() {
   if (!server.isAlive) { return; }
-  // An error status from a live server skips one poll; only a failed
-  // connection reports the server gone.
-  fetch("/thread").then((response) => (response.ok ? response.text() : null)).then((text) => {
+  fetchThreadText().then((text) => {
     if (text === null) { return; }
     const thread = JSON.parse(text);
     if (server.firstVersion === null) { server.firstVersion = thread.page_version; }

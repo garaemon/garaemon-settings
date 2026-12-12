@@ -23,6 +23,15 @@ export default [
     },
   },
   {
+    // Pages inline these files as classic scripts, which share their
+    // top-level functions with the page's module script as globals.
+    files: ["claude-skills/skills/branch-review/templates/shared/*.js"],
+    languageOptions: {
+      sourceType: "script",
+      globals: globals.browser,
+    },
+  },
+  {
     rules: {
       "no-var": "error",
       "prefer-const": "error",

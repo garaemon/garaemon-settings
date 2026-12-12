@@ -1054,9 +1054,10 @@ def render_html_page(
 
 
 def read_shared_parts(directory: Path = SHARED_TEMPLATE_DIRECTORY) -> dict[str, str]:
-    """Return the template values that inline the shared diff styles."""
+    """Return the template values that inline the shared diff styles and server requests."""
     return {
         "diff_css": (directory / "diff.css").read_text(encoding="utf-8").rstrip("\n"),
+        "conversation_script": "<script>\n" + (directory / "conversation.js").read_text(encoding="utf-8") + "</script>",
     }
 
 

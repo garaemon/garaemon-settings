@@ -500,6 +500,9 @@ class RenderHtmlPageTest(unittest.TestCase):
     def test_should_inline_the_shared_diff_styles(self) -> None:
         self.assertIn("table.diff.split col { width: 50%; }", render_sample_page())
 
+    def test_should_inline_the_shared_server_requests(self) -> None:
+        self.assertIn("function postJson(path, payload) {", render_sample_page())
+
     def test_should_write_a_standalone_document(self) -> None:
         self.assertIn("<!doctype html>", render_sample_page())
 
