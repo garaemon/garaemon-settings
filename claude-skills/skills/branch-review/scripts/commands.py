@@ -115,7 +115,7 @@ def detect_github_host() -> str | None:
     """Return the GitHub host the origin remote points at, or None.
 
     Cached for the life of the process: the remote cannot change mid-review, and
-    a single post_review.py run makes five `gh` calls that would otherwise each
+    a single post_review.py run makes several `gh` calls that would otherwise each
     spawn a git subprocess to re-read the same value.
     """
     url = run_command(["git", "remote", "get-url", "origin"], check=False).strip()
