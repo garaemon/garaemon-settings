@@ -7,6 +7,8 @@ on:
       - 'dotfiles/**'
       - 'claude-skills/**'
       - '.github/workflows/dotfiles-test.yml'
+      - 'pyproject.toml'
+      - 'uv.lock'
   # No paths filter on pull requests: the workflow always starts, so a
   # required "Pytest" check never stays pending. The changes job skips Pytest
   # when nothing it covers changed, which GitHub reports as a pass (the same
@@ -33,6 +35,8 @@ jobs:
               - 'dotfiles/**'
               - 'claude-skills/**'
               - '.github/workflows/dotfiles-test.yml'
+              - 'pyproject.toml'
+              - 'uv.lock'
 
   pytest:
     name: Pytest
@@ -44,9 +48,7 @@ jobs:
         working-directory: dotfiles
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.x"
+      - uses: astral-sh/setup-uv@v7
       - name: Install zsh
         run: sudo apt-get update && sudo apt-get install -y zsh
       # test_modify_claude_settings.py renders the settings.json template
@@ -55,7 +57,6 @@ jobs:
         run: |
           bash -c 'source ./install.sh && install_chezmoi'
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
-      - name: Install pytest
-        run: pip install pytest
+      # pyproject.toml and uv.lock at the repository root pin pytest.
       - name: Run tests
-        run: python -m pytest tests/ -v
+        run: uv run --locked pytest tests/ -v

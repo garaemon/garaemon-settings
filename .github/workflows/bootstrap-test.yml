@@ -7,12 +7,16 @@ on:
       - 'bootstrap.sh'
       - 'tests/**'
       - '.github/workflows/bootstrap-test.yml'
+      - 'pyproject.toml'
+      - 'uv.lock'
   pull_request:
     branches: [main]
     paths:
       - 'bootstrap.sh'
       - 'tests/**'
       - '.github/workflows/bootstrap-test.yml'
+      - 'pyproject.toml'
+      - 'uv.lock'
 
 jobs:
   pytest:
@@ -25,10 +29,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.x"
-      - name: Install pytest
-        run: pip install pytest
+      - uses: astral-sh/setup-uv@v7
+      # pyproject.toml and uv.lock at the repository root pin pytest.
       - name: Run tests
-        run: python -m pytest tests/ -v
+        run: uv run --locked pytest tests/ -v
