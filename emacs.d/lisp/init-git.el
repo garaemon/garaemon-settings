@@ -112,6 +112,10 @@
                                   "-o ControlPath=" socket-dir "/%r@%h:%p "
                                   "-o ControlPersist=45s")))))
   (require 'my-magit-ediff)
+  ;; Draw the hunks of `magit-show-commit' with the old file on the left
+  ;; and the new file on the right.
+  (require 'my-magit-side-by-side)
+  (my-magit-side-by-side-mode 1)
 
   (with-eval-after-load 'magit-log
     (define-key magit-log-mode-map (kbd "C-c r")

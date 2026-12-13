@@ -212,6 +212,20 @@ A command string reads EOF from its standard input, so a confirmation prompt
 fails instead of hanging. In a remote dired buffer over TRAMP, the command
 runs on the remote host.
 
+## Side-by-Side Diffs
+
+`my-magit-side-by-side.el` draws the hunks of a revision buffer
+(`magit-show-commit`) in two columns: the old file on the left and the new
+file on the right. The commit message, the file headings, and the hunk
+headings stay Magit's own, so `TAB`, `n`, and `p` work as before:
+
+- `RET` on a row visits the working tree file at the new line of the row.
+- A change of the window width draws the rows again once Emacs is idle.
+- `M-x my-magit-side-by-side-mode` turns the two columns off and on.
+
+Status, diff, and stash buffers keep the stacked diff, because staging and
+discarding read the hunk text as a patch.
+
 ## Org Git Sync
 
 `my-org-git-sync.el` keeps the Org repository under `org-directory` in sync
@@ -450,6 +464,22 @@ Emacs downloads the missing models itself. `my-ollama-ensure-models` runs from
 
 Run `M-x my-ollama-ensure-models` to repeat the check after changing a model
 name.
+
+`lisp/my-ollama-rewrite.el` rewrites the region with the same server. The
+prompts follow the AI commands of the
+[Something](https://github.com/garaemon/Something) app:
+
+- `C-c e` (`my-ollama-rewrite-proofread`) improves English text.
+- `C-c T` (`my-ollama-rewrite-translate`) translates into English when kana and
+  kanji outweigh the other letters, and into Japanese otherwise.
+
+The answer streams into the `*ollama-rewrite*` buffer below the source. In that
+buffer, `RET` replaces the region and keeps its surrounding whitespace, `w`
+copies the answer, `g` asks again, and `q` cancels. The commands always use
+Ollama, even when gptel chats with another backend. `init-ai.el` sets
+`my-ollama-rewrite-model` to `gemma4:e2b` and adds the model to
+`my-ollama-required-models`. The request turns thinking off, because gemma4
+otherwise reasons for seconds before the first word of the answer.
 
 ## Keybinding Stats
 

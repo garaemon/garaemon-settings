@@ -141,7 +141,7 @@ wherever it lives in the monorepo. `.github/workflows/lint.yml` starts one job
 per language, and every job calls the same script:
 
 ```sh
-scripts/lint.sh
+scripts/lint.py
 ```
 
 A linter also holds a coding agent to the conventions in `CLAUDE.md`. An agent
@@ -150,13 +150,22 @@ encoding a rule as a lint rule whenever the linter can express it.
 
 Pass targets to narrow the run: `shell`, `markdown`, `javascript`, `yaml`,
 `python`, `ansible`, `whitespace`. Rule configuration lives at the repository
-root (`.markdownlint.yaml`, `eslint.config.mjs`, `.yamllint.yaml`, `ruff.toml`),
+root (`.markdownlint.yaml`, `eslint.config.mjs`, `.yamllint.yaml`, `ruff.toml`,
+`pyrightconfig.json`),
 except where one dialect needs its own: `dotfiles/.shellcheckrc` covers the zsh
 startup files, and `ansible/.ansible-lint` covers the playbooks.
 
-Every target but `javascript` fetches its linter on demand. ESLint instead reads
-its plugins from this repository's `node_modules`, so install them once before
-the first run:
+The script runs through [uv](https://docs.astral.sh/uv/), which supplies
+Python 3.11 or later. The linters arrive in three ways:
+
+- `uvx` fetches the pinned versions of ruff, pyright, yamllint, and
+  ansible-lint. The `python` target runs ruff, then the pyright type check.
+- `npx` fetches the pinned version of markdownlint-cli2, so the `markdown`
+  target needs Node.js.
+- ShellCheck must already be on the `PATH`.
+
+ESLint instead reads its plugins from this repository's `node_modules`, so
+install them once before the first run of the `javascript` target:
 
 ```sh
 npm ci

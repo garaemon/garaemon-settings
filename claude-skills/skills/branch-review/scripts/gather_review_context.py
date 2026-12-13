@@ -78,6 +78,9 @@ def read_pull_request() -> dict[str, Any] | None:
         "url": pull_request["html_url"],
         "base_ref": pull_request["base"]["ref"],
         "base_repository": pull_request["base"]["repo"]["full_name"],
+        "title": pull_request.get("title") or "",
+        # GitHub returns null, not "", for a pull request opened with no body.
+        "body": pull_request.get("body") or "",
     }
 
 
@@ -345,6 +348,25 @@ def report_review_range(
         print("pull_request:  (none for this branch)")
 
 
+def report_pull_request_description(pull_request: dict[str, Any] | None) -> None:
+    """Print the pull request title and body, which the review also checks.
+
+    Prints nothing when the branch has no pull request. The body is printed
+    verbatim between markers, so its own headings cannot pass for a section.
+    """
+    if pull_request is None:
+        return
+    print_section(f"pull request description (#{pull_request['number']})")
+    print(f"title:         {pull_request['title']}")
+    body = pull_request["body"]
+    if not body.strip():
+        print("body:          (empty)")
+        return
+    print("----- body begin -----")
+    print(body.rstrip())
+    print("----- body end -----")
+
+
 def report_response_language() -> None:
     """Print the language the review should be written in."""
     language, source_path, notes = resolve_response_language()
@@ -501,6 +523,7 @@ def main() -> int:
 
     diff_spec = format_diff_spec(left, right)
     report_review_range(left, right, diff_spec, description, pull_request)
+    report_pull_request_description(pull_request)
     report_response_language()
     report_size(diff_spec, args.threshold)
     report_merge_widening(diff_spec, expect_commit_count(args))

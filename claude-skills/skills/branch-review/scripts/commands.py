@@ -28,17 +28,29 @@ GITHUB_PAGE_SIZE = 100
 MAX_PAGE_COUNT = 100
 
 
+def select_text_options(input_text: str | None, preserve_newlines: bool) -> dict[str, Any]:
+    """Return the subprocess.run arguments that decode the output as asked."""
+    if not preserve_newlines:
+        return {"text": True, "input": input_text}
+    return {"input": None if input_text is None else input_text.encode("utf-8")}
+
+
 def run_command(
     args: Sequence[str],
     check: bool = True,
     env: Mapping[str, str] | None = None,
     input_text: str | None = None,
+    preserve_newlines: bool = False,
 ) -> str:
     """Run a command and return its stdout.
 
     Raises RuntimeError when check is true and the command fails; returns an
     empty string when check is false, so optional lookups can fall through.
     input_text, when given, is written to the command's stdin.
+
+    Text mode turns "\r\n" and a lone "\r" into "\n". preserve_newlines
+    returns the output as the command wrote it, decoded as UTF-8 with
+    undecodable bytes replaced, for callers that count lines the way git does.
 
     An executable the operating system refuses to start counts as a failure
     rather than a crash: Claude Code on the web ships no `gh`, and an optional
@@ -47,7 +59,10 @@ def run_command(
     """
     try:
         completed = subprocess.run(
-            args, capture_output=True, text=True, env=env, input=input_text
+            args,
+            capture_output=True,
+            env=env,
+            **select_text_options(input_text, preserve_newlines),
         )
     except OSError as error:
         if not check:
@@ -58,9 +73,14 @@ def run_command(
     if completed.returncode != 0:
         if not check:
             return ""
-        message = completed.stderr.strip() or completed.stdout.strip()
+        message = decode_output(completed.stderr).strip() or decode_output(completed.stdout).strip()
         raise RuntimeError(f"{' '.join(args)}: {message}")
-    return completed.stdout
+    return decode_output(completed.stdout)
+
+
+def decode_output(output: str | bytes) -> str:
+    """Return command output as text; bytes are decoded as UTF-8, bad bytes replaced."""
+    return output.decode("utf-8", errors="replace") if isinstance(output, bytes) else output
 
 
 def parse_host_from_remote_url(url: str | None) -> str | None:

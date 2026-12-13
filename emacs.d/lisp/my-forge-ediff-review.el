@@ -39,13 +39,15 @@
 ;;   3. `my-forge-ediff-review-list-comments' shows pending comments.
 ;;   4. `my-forge-ediff-review-submit' POSTs them all as one review via
 ;;      ghub against /repos/<owner>/<repo>/pulls/<num>/reviews.
-;;   5. `my-forge-ediff-review-show-conversation' shows the PR description
+;;   5. The conversation pane above the diff shows the PR description
 ;;      followed by its discussion comments -- GitHub's Conversation tab.
-;;      It opens from forge's local database and refreshes over GraphQL,
-;;      so it is readable offline and current when online.
+;;      It opens with the review, toggles on `D', reads forge's local
+;;      database first and refreshes over GraphQL, so it is readable
+;;      offline and current when online.
 
 ;;; Code:
 
+(require 'browse-url)
 (require 'cl-lib)
 (require 'ghub)
 (require 'my-magit-ediff)
@@ -55,7 +57,7 @@
   "Plist for the active review session, or nil.
 Keys: :owner :repo :num :title :body :head-rev :base-rev :host
 :comments :memos :reviewed :existing :commits :conversation
-:pr-node-id.  :title and :body are the
+:pr-node-id :reviews :review-decision.  :title and :body are the
 PR's title and description, read from forge's local database so they can
 be shown while reviewing.  Each comment and memo is a plist with :path
 :line :side :body; memos stay local and are never submitted.  :reviewed
@@ -68,7 +70,10 @@ git at session start; each commit is a plist (:hash :subject).
 forge's local database at session start and refreshed from GitHub when
 the conversation buffer is opened; each is a plist (:id :author :body
 :created-at :url).  :pr-node-id is the PR's GraphQL node id, learned
-from that same fetch and needed by GraphQL mutations.")
+from that same fetch and needed by GraphQL mutations.  :reviews holds
+the submitted reviews -- each an approval, a change request or a plain
+comment, as a plist (:author :state :body :created-at :url :reactions) --
+and :review-decision the PR's overall verdict.")
 
 (defvar my-forge-ediff-review--cards-collapsed nil
   "When non-nil, inline comment cards render as one-line summaries.
@@ -135,6 +140,12 @@ GitHub's PR page."
                 (magit-git-lines "log" "--reverse" "--format=%h%x00%s"
                                  (concat base ".." head)))))
 
+(defun my-forge-ediff-review--pr-diffstat (base head)
+  "Return the per-file diffstat alist between BASE and HEAD.
+See `my-forge-ediff-review-model-parse-numstat' for the shape."
+  (my-forge-ediff-review-model-parse-numstat
+   (or (magit-git-output "diff" "-z" "--numstat" base head) "")))
+
 (defun my-forge-ediff-review-start (pullreq)
   "Start an ediff-based review session for forge PULLREQ.
 Verifies that the PR commits are fetched, records the session, and
@@ -175,9 +186,13 @@ launches multi-file ediff between PR base and head."
                   :existing nil
                   :commits (my-forge-ediff-review--pr-commits
                             diff-base head-rev)
+                  :diffstat (my-forge-ediff-review--pr-diffstat
+                             diff-base head-rev)
                   :conversation (my-forge-ediff-review--posts-from-forge
                                  pullreq)
-                  :pr-node-id nil))
+                  :pr-node-id nil
+                  :reviews nil
+                  :review-decision nil))
       ;; Start every review with cards unfolded; the fold flag is global,
       ;; so without this a stray `c' in an earlier review would leave this
       ;; one showing only one-line summaries.
@@ -187,6 +202,8 @@ launches multi-file ediff between PR base and head."
        (oref pullreq number))
       (my-forge-ediff-review--install-sidebar-hooks)
       (my-forge-ediff-review--fetch-existing-threads)
+      (my-forge-ediff-review--fetch-conversation)
+      (my-forge-ediff-review--fetch-reviews)
       (my-magit-ediff-all-compare diff-base head-rev))))
 
 (defun my-forge-ediff-review--resolve-host (repo)
@@ -204,6 +221,47 @@ forges resolve to nil so ghub falls back to its default host."
   (unless my-forge-ediff-review--session
     (user-error "No active forge ediff review session")))
 
+;;;; Paged GraphQL requests
+
+(defun my-forge-ediff-review--query-all-pages
+    (query variables path callback &optional errmsg acc)
+  "Run QUERY following PATH's cursor, then hand CALLBACK every node.
+VARIABLES is the GraphQL variable alist for the first page; each further
+page replaces the `after' cursor in it.  PATH leads from the response
+`data' down to the paginated connection, such as (repository pullRequest
+comments).  CALLBACK receives (NODES RESPONSE), where RESPONSE is the
+last page fetched, so scalar fields sitting beside the connection stay
+reachable.  ERRMSG prefixes the message shown when a page fails.
+
+ACC carries the nodes gathered so far across the recursion and is not
+meant for callers.  A failed page drops the whole accumulation rather
+than reporting it: a list that is silently short but looks complete is
+worse than one that is visibly absent."
+  (when (fboundp 'ghub-query)
+    (ghub-query
+      query variables
+      :auth 'forge
+      :host (plist-get my-forge-ediff-review--session :host)
+      :callback
+      (lambda (response &rest _)
+        (let* ((connection (my-forge-ediff-review-model-connection
+                            response path))
+               (nodes (append
+                       acc
+                       (my-forge-ediff-review-model-connection-nodes
+                        connection)))
+               (cursor (my-forge-ediff-review-model-next-cursor connection)))
+          (if cursor
+              (my-forge-ediff-review--query-all-pages
+               query
+               (cons (cons 'after cursor)
+                     (assq-delete-all 'after (copy-sequence variables)))
+               path callback errmsg nodes)
+            (funcall callback nodes response))))
+      :errorback (lambda (err &rest _)
+                   (message "%s: %S"
+                            (or errmsg "GraphQL request failed") err)))))
+
 ;;;; PR conversation (description and discussion comments)
 
 (defconst my-forge-ediff-review--conversation-buffer-name
@@ -213,6 +271,7 @@ forges resolve to nil so ghub falls back to its default host."
 (defvar my-forge-ediff-review-conversation-mode-map
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "g") #'my-forge-ediff-review-show-conversation)
+    (define-key map (kbd "o") #'my-forge-ediff-review-open-at-github)
     (define-key map (kbd "q") #'quit-window)
     map)
   "Keys composed over the conversation buffer's major mode.")
@@ -241,19 +300,24 @@ carry the slot, yields nil and leaves the buffer to that refresh."
             (oref pullreq posts))))
 
 (defconst my-forge-ediff-review--conversation-query
-  "query($owner:String!,$repo:String!,$number:Int!){
+  "query($owner:String!,$repo:String!,$number:Int!,$after:String){
      repository(owner:$owner,name:$repo){
        pullRequest(number:$number){
          id
-         comments(first:100){
-           nodes{ id databaseId body createdAt author{login} url }
+         comments(first:100,after:$after){
+           pageInfo{ hasNextPage endCursor }
+           nodes{
+             id databaseId body createdAt author{login} url
+             reactionGroups{ content reactors{ totalCount } viewerHasReacted }
+           }
          }
        }
      }
    }"
   "GraphQL query fetching a PR's conversation comments and its node id.
-Only the first 100 comments come back; following the cursor past that is
-a separate roadmap item, so a very long discussion is silently short.")
+Fetched a page at a time through `my-forge-ediff-review--query-all-pages',
+which supplies $after; it is omitted on the first request, which GitHub
+reads as \"from the beginning\".")
 
 (defun my-forge-ediff-review--fetch-conversation ()
   "Fetch the PR's conversation comments and refresh the buffer when they land.
@@ -261,34 +325,81 @@ Runs asynchronously; a failure is reported but changes nothing, leaving
 whatever forge's local database seeded on screen."
   (let* ((s my-forge-ediff-review--session)
          (num (plist-get s :num)))
-    (when (fboundp 'ghub-query)
-      (ghub-query
-        my-forge-ediff-review--conversation-query
-        `((owner . ,(plist-get s :owner))
-          (repo . ,(plist-get s :repo))
-          (number . ,num))
-        :auth 'forge
-        :host (plist-get s :host)
-        :callback (lambda (response &rest _)
-                    (my-forge-ediff-review--on-conversation-fetched
-                     response num))
-        :errorback (lambda (err &rest _)
-                     (message "Could not fetch PR comments: %S" err))))))
+    (my-forge-ediff-review--query-all-pages
+     my-forge-ediff-review--conversation-query
+     `((owner . ,(plist-get s :owner))
+       (repo . ,(plist-get s :repo))
+       (number . ,num))
+     '(repository pullRequest comments)
+     (lambda (nodes response)
+       (my-forge-ediff-review--on-conversation-fetched nodes response num))
+     "Could not fetch PR comments")))
 
-(defun my-forge-ediff-review--on-conversation-fetched (response num)
-  "Store conversation RESPONSE for PR NUM and redraw the buffer.
+(defun my-forge-ediff-review--on-conversation-fetched (nodes response num)
+  "Store conversation NODES from RESPONSE for PR NUM and redraw the buffer.
 NUM is the pull request the request was issued for.  A reply can outlive
 its session -- the reviewer quits and starts on a different PR while it
 is still in flight -- and without this check one PR's discussion would
-appear under another PR's title."
+appear under another PR's title.  RESPONSE is the last page, read only
+for the scalar node id beside the connection."
   (when (and my-forge-ediff-review--session
              (equal num (plist-get my-forge-ediff-review--session :num)))
     (setf (plist-get my-forge-ediff-review--session :conversation)
-          (my-forge-ediff-review-model-parse-conversation response))
+          (my-forge-ediff-review-model-parse-conversation-nodes nodes))
     (setf (plist-get my-forge-ediff-review--session :pr-node-id)
           (my-forge-ediff-review-model-parse-pr-node-id response))
     ;; Redraw only if the buffer is around; never display it, since this
     ;; runs asynchronously and stealing the window mid-review is rude.
+    (when (get-buffer my-forge-ediff-review--conversation-buffer-name)
+      (my-forge-ediff-review--render-conversation))))
+
+(defconst my-forge-ediff-review--reviews-query
+  "query($owner:String!,$repo:String!,$number:Int!,$after:String){
+     repository(owner:$owner,name:$repo){
+       pullRequest(number:$number){
+         reviewDecision
+         reviews(first:100,after:$after){
+           pageInfo{ hasNextPage endCursor }
+           nodes{
+             id state body submittedAt author{login} url
+             reactionGroups{ content reactors{ totalCount } viewerHasReacted }
+           }
+         }
+       }
+     }
+   }"
+  "GraphQL query fetching a PR's submitted reviews and overall decision.
+Kept separate from the conversation query rather than folded into it:
+each connection carries its own cursor, and
+`my-forge-ediff-review--query-all-pages' follows one.  Sharing the query
+would mean either paging only one of the two connections or capping the
+other, which is the silent truncation that paging exists to prevent.")
+
+(defun my-forge-ediff-review--fetch-reviews ()
+  "Fetch the PR's submitted reviews and redraw the conversation buffer.
+Runs asynchronously; a failure leaves whatever was already shown."
+  (let* ((s my-forge-ediff-review--session)
+         (num (plist-get s :num)))
+    (my-forge-ediff-review--query-all-pages
+     my-forge-ediff-review--reviews-query
+     `((owner . ,(plist-get s :owner))
+       (repo . ,(plist-get s :repo))
+       (number . ,num))
+     '(repository pullRequest reviews)
+     (lambda (nodes response)
+       (my-forge-ediff-review--on-reviews-fetched nodes response num))
+     "Could not fetch PR reviews")))
+
+(defun my-forge-ediff-review--on-reviews-fetched (nodes response num)
+  "Store review NODES from RESPONSE for PR NUM and redraw the buffer.
+NUM guards against a request outliving its session, the same way the
+conversation and thread fetches do."
+  (when (and my-forge-ediff-review--session
+             (equal num (plist-get my-forge-ediff-review--session :num)))
+    (setf (plist-get my-forge-ediff-review--session :reviews)
+          (my-forge-ediff-review-model-parse-review-nodes nodes))
+    (setf (plist-get my-forge-ediff-review--session :review-decision)
+          (my-forge-ediff-review-model-parse-review-decision response))
     (when (get-buffer my-forge-ediff-review--conversation-buffer-name)
       (my-forge-ediff-review--render-conversation))))
 
@@ -318,20 +429,63 @@ top of a discussion they are part-way through."
                  (plist-get s :num)
                  (plist-get s :title)
                  (plist-get s :body)
-                 (plist-get s :conversation)))
+                 (plist-get s :conversation)
+                 (plist-get s :reviews)
+                 (plist-get s :review-decision)))
         (goto-char (min pos (point-max))))
       (setq buffer-read-only t))
     buf))
 
-(defun my-forge-ediff-review-show-conversation ()
-  "Show the PR's description and discussion comments in a markdown buffer.
-Available from the revision buffers and the sidebar on `D'.  The buffer
-opens at once with the comments forge already cached locally and is
-refreshed from GitHub in the background; `g' refetches, `q' buries it."
+(defcustom my-forge-ediff-review-conversation-pane-on-start t
+  "When non-nil, open the conversation pane as soon as a review starts.
+`D' toggles the pane during a review either way."
+  :type 'boolean
+  :group 'my-forge-ediff-review)
+
+(defcustom my-forge-ediff-review-conversation-pane-height 0.25
+  "Height of the conversation pane, as a fraction of the frame height."
+  :type 'number
+  :group 'my-forge-ediff-review)
+
+(defun my-forge-ediff-review--show-conversation-pane ()
+  "Display the conversation in a side window above the diff and return it.
+The window is not selected, so focus stays where the reviewer was."
+  (display-buffer-in-side-window
+   (my-forge-ediff-review--render-conversation)
+   `((side . top)
+     (slot . 0)
+     (window-height . ,my-forge-ediff-review-conversation-pane-height)
+     (window-parameters . ((no-delete-other-windows . t))))))
+
+(defun my-forge-ediff-review--show-conversation-on-start ()
+  "Open the conversation pane when a review starts, if configured to."
+  (when my-forge-ediff-review-conversation-pane-on-start
+    (my-forge-ediff-review--show-conversation-pane)))
+
+(defun my-forge-ediff-review-toggle-conversation ()
+  "Show or hide the conversation pane above the diff.
+Bound to `D' in the revision buffers and the sidebar.  Showing the pane
+also refetches the conversation and reviews from GitHub."
   (interactive)
   (my-forge-ediff-review--ensure-session)
-  (pop-to-buffer (my-forge-ediff-review--render-conversation))
-  (my-forge-ediff-review--fetch-conversation))
+  (let ((window (get-buffer-window
+                 my-forge-ediff-review--conversation-buffer-name)))
+    (if (window-live-p window)
+        (delete-window window)
+      (my-forge-ediff-review--show-conversation-pane)
+      (my-forge-ediff-review--fetch-conversation)
+      (my-forge-ediff-review--fetch-reviews))))
+
+(defun my-forge-ediff-review-show-conversation ()
+  "Show the conversation pane, select it, and refetch it from GitHub.
+Bound to `g' in the conversation buffer.  The pane opens at once with
+the comments forge already cached locally and is refreshed in the
+background."
+  (interactive)
+  (my-forge-ediff-review--ensure-session)
+  (select-window (my-forge-ediff-review--show-conversation-pane))
+  (my-forge-ediff-review--fetch-conversation)
+  (my-forge-ediff-review--fetch-reviews))
 
 (define-obsolete-function-alias 'my-forge-ediff-review-show-description
   #'my-forge-ediff-review-show-conversation "2026-08-07")
@@ -339,48 +493,93 @@ refreshed from GitHub in the background; `g' refetches, `q' buries it."
 ;;;; Existing review comments (fetched from GitHub)
 
 (defconst my-forge-ediff-review--threads-query
-  "query($owner:String!,$repo:String!,$number:Int!){
+  "query($owner:String!,$repo:String!,$number:Int!,$after:String){
      repository(owner:$owner,name:$repo){
        pullRequest(number:$number){
-         reviewThreads(first:100){
+         reviewThreads(first:100,after:$after){
+           pageInfo{ hasNextPage endCursor }
            nodes{
              id
-             isResolved path line originalLine diffSide
+             isResolved isOutdated path line originalLine originalStartLine
+             diffSide
              comments(first:100){
-               nodes{ databaseId body createdAt author{login} }
+               nodes{
+                 databaseId body createdAt author{login} url
+                 reactionGroups{ content reactors{ totalCount } viewerHasReacted }
+               }
              }
            }
          }
        }
      }
    }"
-  "GraphQL query fetching a PR's review threads and their inline comments.")
+  "GraphQL query fetching a PR's review threads and their inline comments.
+The threads themselves are paged through by
+`my-forge-ediff-review--query-all-pages'.  The comments *within* one
+thread are still capped at 100: a single thread that long is
+pathological, and paging each thread separately would cost one request
+per thread on every refresh.")
 
 (defun my-forge-ediff-review--fetch-existing-threads ()
   "Fetch the PR's existing review comments and overlay them when they arrive.
 Runs asynchronously; failures are reported but never abort the review."
-  (let ((s my-forge-ediff-review--session))
-    (when (fboundp 'ghub-query)
-      (ghub-query
-        my-forge-ediff-review--threads-query
-        `((owner . ,(plist-get s :owner))
-          (repo . ,(plist-get s :repo))
-          (number . ,(plist-get s :num)))
-        :auth 'forge
-        :host (plist-get s :host)
-        :callback #'my-forge-ediff-review--on-threads-fetched
-        :errorback (lambda (err &rest _)
-                     (message "Could not fetch existing review comments: %S"
-                              err))))))
+  (let* ((s my-forge-ediff-review--session)
+         (num (plist-get s :num)))
+    (my-forge-ediff-review--query-all-pages
+     my-forge-ediff-review--threads-query
+     `((owner . ,(plist-get s :owner))
+       (repo . ,(plist-get s :repo))
+       (number . ,num))
+     '(repository pullRequest reviewThreads)
+     (lambda (nodes _response)
+       (my-forge-ediff-review--on-threads-fetched nodes num))
+     "Could not fetch existing review comments")))
 
-(defun my-forge-ediff-review--on-threads-fetched (response &rest _)
-  "Store parsed RESPONSE into the session and refresh overlays."
-  (when my-forge-ediff-review--session
-    (let ((entries (my-forge-ediff-review-model-parse-review-threads
-                    response)))
+(defun my-forge-ediff-review--on-threads-fetched (nodes num)
+  "Store thread NODES for PR NUM into the session and refresh overlays.
+NUM guards the same way the conversation fetch does: a request that
+outlives its session would otherwise hang one PR's inline comments on
+another PR's files, at line numbers that mean nothing there."
+  (when (and my-forge-ediff-review--session
+             (equal num (plist-get my-forge-ediff-review--session :num)))
+    (let ((entries (my-forge-ediff-review-model-parse-review-thread-nodes
+                    nodes)))
       (setf (plist-get my-forge-ediff-review--session :existing) entries)
       (my-forge-ediff-review--refresh-all-buffers)
       (message "Loaded %d existing review comment(s)." (length entries)))))
+
+(defun my-forge-ediff-review-open-at-github ()
+  "Open the review thread at point at GitHub, or the PR page if there is none.
+The escape hatch for everything this buffer cannot show: rendered
+markdown, image diffs, and every action not implemented here.  Works
+from the sidebar and the conversation buffer too, where there is no line
+under point and the PR page is the right answer."
+  (interactive)
+  (my-forge-ediff-review--ensure-session)
+  (let* ((s my-forge-ediff-review--session)
+         (entry (my-forge-ediff-review--existing-at-point))
+         (url (or (plist-get entry :url)
+                  (my-forge-ediff-review-model-pullreq-url
+                   (plist-get s :host)
+                   (plist-get s :owner)
+                   (plist-get s :repo)
+                   (plist-get s :num)))))
+    (message "Opening %s" url)
+    (browse-url url)))
+
+(defun my-forge-ediff-review-refresh ()
+  "Refetch the PR's review threads and conversation from GitHub.
+Bound to `g' wherever a review buffer takes keys.  Both fetches run
+asynchronously and redraw what they touch as they land, so the sidebar
+is redrawn immediately rather than waiting on the network."
+  (interactive)
+  (my-forge-ediff-review--ensure-session)
+  (my-forge-ediff-review--fetch-existing-threads)
+  (my-forge-ediff-review--fetch-conversation)
+  (my-forge-ediff-review--fetch-reviews)
+  (my-forge-ediff-review--refresh-sidebar)
+  (message "Refreshing PR #%s from GitHub..."
+           (plist-get my-forge-ediff-review--session :num)))
 
 ;;;; Overlays in ediff buffers
 
@@ -389,6 +588,16 @@ Runs asynchronously; failures are reported but never abort the review."
 Bodies are word-wrapped to this width; the card grows wider only when a
 header (author and timestamp) does not fit."
   :type 'integer
+  :group 'my-forge-ediff-review)
+
+(defface my-forge-ediff-review-diffstat-added-face
+  '((t :inherit magit-diffstat-added))
+  "Face for the added line count after a path in the review sidebar."
+  :group 'my-forge-ediff-review)
+
+(defface my-forge-ediff-review-diffstat-deleted-face
+  '((t :inherit magit-diffstat-removed))
+  "Face for the deleted line count after a path in the review sidebar."
   :group 'my-forge-ediff-review)
 
 (defface my-forge-ediff-review-comment-face
@@ -407,6 +616,17 @@ header (author and timestamp) does not fit."
   '((((background light)) :background "#eaeef2" :foreground "#57606a")
     (((background dark))  :background "#21262d" :foreground "#8b949e"))
   "Face for existing review comments already posted to the PR on GitHub."
+  :group 'my-forge-ediff-review)
+
+(defface my-forge-ediff-review-outdated-comment-face
+  '((((background light)) :background "#fff1e5" :foreground "#8a6d3b"
+     :slant italic)
+    (((background dark))  :background "#2d1a00" :foreground "#c9a227"
+     :slant italic))
+  "Face for review comments whose line no longer matches the current head.
+Distinct from `my-forge-ediff-review-existing-comment-face' because the
+card is sitting at a line number from an older commit: the text is worth
+reading, its position is not worth trusting."
   :group 'my-forge-ediff-review)
 
 (defcustom my-forge-ediff-review-dim-diff-faces t
@@ -514,22 +734,33 @@ one-line summary instead of the full box."
   "Overlay existing review comments in ENTRIES matching FILE and SIDE.
 Each card header carries the author, the comment's posting time and a
 resolved marker so it is clearly distinguished from the reviewer's own
-pending comments."
+pending comments.
+
+A thread GitHub reports as outdated is marked and painted differently.
+Its line number counts positions in an older head, so the card lands
+wherever that number falls in the current file -- which may be unrelated
+code.  Saying so is the honest minimum; moving the card to where the
+line went is a separate, much harder problem."
   (dolist (entry (my-forge-ediff-review-model-entries-for-side
                   entries file side))
     (let* ((author (or (plist-get entry :author) "reviewer"))
            (time (my-forge-ediff-review-model-format-time
                   (plist-get entry :created-at)))
            (resolved (if (plist-get entry :resolved) " (resolved)" ""))
+           (outdated (plist-get entry :outdated))
            (header (concat author
                            (if (string-empty-p time) "" (concat "  " time))
-                           resolved)))
+                           resolved
+                           (if outdated " (outdated)" ""))))
       (my-forge-ediff-review--put-overlay
        (current-buffer)
        (plist-get entry :line)
        "◈" header
-       (plist-get entry :body)
-       'my-forge-ediff-review-existing-comment-face))))
+       (my-forge-ediff-review-model-append-reactions
+        (plist-get entry :body) (plist-get entry :reactions))
+       (if outdated
+           'my-forge-ediff-review-outdated-comment-face
+         'my-forge-ediff-review-existing-comment-face)))))
 
 (defun my-forge-ediff-review--put-side-overlays (entries file side glyph header face)
   "Overlay each of ENTRIES matching FILE and SIDE as a GLYPH/HEADER card.
@@ -581,10 +812,14 @@ file/rev locals set by `my-magit-ediff--create-revision-buffer'."
       (define-key map (kbd "r") #'my-forge-ediff-review-reply-to-comment)
       (define-key map (kbd "R") #'my-forge-ediff-review-toggle-resolved)
       (define-key map (kbd "d") #'my-forge-ediff-review-toggle-reviewed)
-      (define-key map (kbd "D") #'my-forge-ediff-review-show-conversation)
+      (define-key map (kbd "D") #'my-forge-ediff-review-toggle-conversation)
       (define-key map (kbd "c") #'my-forge-ediff-review-toggle-cards)
+      (define-key map (kbd "g") #'my-forge-ediff-review-refresh)
+      (define-key map (kbd "o") #'my-forge-ediff-review-open-at-github)
       (define-key map (kbd "n") #'my-forge-ediff-review-next-diff)
       (define-key map (kbd "p") #'my-forge-ediff-review-prev-diff)
+      (define-key map (kbd "]") #'my-forge-ediff-review-next-annotation)
+      (define-key map (kbd "[") #'my-forge-ediff-review-prev-annotation)
       (define-key map (kbd "q") #'my-forge-ediff-review-quit-ediff)
       (use-local-map map)
       (setq-local my-forge-ediff-review--keys-installed t))))
@@ -618,6 +853,56 @@ when it shows the head."
                       ((equal rev (plist-get s :head-rev)) "RIGHT"))))
           (when side
             (list :path file :line line :side side)))))))
+
+;;;; Moving between annotated lines
+
+(defun my-forge-ediff-review--annotated-lines ()
+  "Return the sorted lines carrying any review annotation in this buffer.
+Derived from the session rather than by scanning overlays: an overlay
+carries only a flag saying it belongs to the review, so it cannot say
+which line it annotates once found, and a collapsed card looks no
+different from an expanded one to a scan."
+  (let ((ctx (my-forge-ediff-review--current-context))
+        (s my-forge-ediff-review--session))
+    (when ctx
+      (my-forge-ediff-review-model-annotated-lines
+       (append (plist-get s :existing)
+               (plist-get s :comments)
+               (plist-get s :memos))
+       (plist-get ctx :path)
+       (plist-get ctx :side)))))
+
+(defun my-forge-ediff-review--goto-annotated-line (direction)
+  "Move point to the next annotated line in DIRECTION, `next\=' or `prev\='.
+Reports the position within the file so a wrap around the end is
+obvious rather than silently disorienting."
+  (my-forge-ediff-review--ensure-session)
+  (let ((lines (my-forge-ediff-review--annotated-lines)))
+    (unless lines
+      (user-error "No review comments or memos in this file"))
+    (let* ((current (line-number-at-pos))
+           (target (if (eq direction 'next)
+                       (my-forge-ediff-review-model-line-after lines current)
+                     (my-forge-ediff-review-model-line-before lines current)))
+           (wrapped (if (eq direction 'next)
+                        (<= target current)
+                      (>= target current))))
+      (goto-char (point-min))
+      (forward-line (1- target))
+      (message "Review annotation %d/%d%s"
+               (1+ (seq-position lines target))
+               (length lines)
+               (if wrapped " (wrapped)" "")))))
+
+(defun my-forge-ediff-review-next-annotation ()
+  "Move point to the next line carrying a review comment, memo or thread."
+  (interactive)
+  (my-forge-ediff-review--goto-annotated-line 'next))
+
+(defun my-forge-ediff-review-prev-annotation ()
+  "Move point to the previous line carrying a review comment, memo or thread."
+  (interactive)
+  (my-forge-ediff-review--goto-annotated-line 'prev))
 
 ;;;; Adding comments and memos
 
@@ -1050,8 +1335,10 @@ C-c C-c submits, C-c C-k cancels. HTML comments are stripped. -->\n\n"
     (define-key map (kbd "RET") #'my-forge-ediff-review-sidebar-open)
     (define-key map (kbd "<mouse-1>") #'my-forge-ediff-review-sidebar-open)
     (define-key map (kbd "d") #'my-forge-ediff-review-sidebar-toggle-reviewed)
-    (define-key map (kbd "D") #'my-forge-ediff-review-show-conversation)
-    (define-key map (kbd "g") #'my-forge-ediff-review-sidebar-refresh)
+    (define-key map (kbd "SPC") #'my-forge-ediff-review-sidebar-toggle-reviewed)
+    (define-key map (kbd "D") #'my-forge-ediff-review-toggle-conversation)
+    (define-key map (kbd "g") #'my-forge-ediff-review-refresh)
+    (define-key map (kbd "o") #'my-forge-ediff-review-open-at-github)
     (define-key map (kbd "n") #'next-line)
     (define-key map (kbd "p") #'previous-line)
     (define-key map (kbd "q") #'my-forge-ediff-review-sidebar-quit)
@@ -1064,18 +1351,29 @@ C-c C-c submits, C-c C-k cancels. HTML comments are stripped. -->\n\n"
   (setq truncate-lines t))
 
 (defun my-forge-ediff-review--file-counts (path)
-  "Return a cons (COMMENT-COUNT . MEMO-COUNT) of entries for PATH."
-  (cons (my-forge-ediff-review-model-count-for-file
-         (plist-get my-forge-ediff-review--session :comments) path)
-        (my-forge-ediff-review-model-count-for-file
-         (plist-get my-forge-ediff-review--session :memos) path)))
+  "Return (COMMENTS MEMOS THREADS UNRESOLVED) counts for PATH.
+COMMENTS and MEMOS are the reviewer\='s own pending entries; THREADS and
+UNRESOLVED describe the discussion already on GitHub, counted per thread
+so one long back-and-forth does not read as many separate ones."
+  (let ((threads (my-forge-ediff-review-model-count-threads-for-file
+                  (plist-get my-forge-ediff-review--session :existing) path)))
+    (list (my-forge-ediff-review-model-count-for-file
+           (plist-get my-forge-ediff-review--session :comments) path)
+          (my-forge-ediff-review-model-count-for-file
+           (plist-get my-forge-ediff-review--session :memos) path)
+          (car threads)
+          (cdr threads))))
 
 (defun my-forge-ediff-review--insert-sidebar-file (file current-p reviewed-p)
   "Insert one sidebar line for FILE carrying its path as a text property.
 CURRENT-P highlights the file open in ediff; REVIEWED-P picks the box."
   (let* ((counts (my-forge-ediff-review--file-counts file))
-         (text (my-forge-ediff-review-model-format-file-line
-                file current-p reviewed-p (car counts) (cdr counts)))
+         (diffstat (alist-get file (plist-get my-forge-ediff-review--session
+                                              :diffstat)
+                              nil nil #'equal))
+         (text (apply #'my-forge-ediff-review-model-format-file-line
+                      file current-p reviewed-p
+                      (append counts (list diffstat))))
          (start (point)))
     (insert text "\n")
     (put-text-property start (point) 'my-forge-ediff-review-file file)
@@ -1129,7 +1427,7 @@ looks unchanged for a PR whose range is empty."
             ;; One line; the sidebar's `truncate-lines' clips a long title
             ;; at the window edge, which is fine here.
             (insert (propertize title 'face 'bold) "\n")))
-        (insert (propertize "D: conversation\n\n" 'face 'shadow))
+        (insert (propertize "D: toggle conversation\n\n" 'face 'shadow))
         (dolist (file my-magit-ediff--files)
           (my-forge-ediff-review--insert-sidebar-file
            file (= index current)
@@ -1181,11 +1479,6 @@ commit in a `magit-show-commit' buffer."
   (my-forge-ediff-review--toggle-reviewed-path
    (my-forge-ediff-review--sidebar-file-at-point)))
 
-(defun my-forge-ediff-review-sidebar-refresh ()
-  "Redraw the sidebar on demand."
-  (interactive)
-  (my-forge-ediff-review--render-sidebar))
-
 (defun my-forge-ediff-review-sidebar-quit ()
   "End the review session.  Quit the open diff first if one is shown."
   (interactive)
@@ -1204,18 +1497,27 @@ commit in a `magit-show-commit' buffer."
     (when (window-live-p window)
       (select-window window))))
 
-(defun my-forge-ediff-review--on-cleanup ()
-  "Tear down the sidebar and review session when the engine cleans up."
-  (let ((buffer (get-buffer my-forge-ediff-review--sidebar-name)))
+(defun my-forge-ediff-review--kill-buffer-and-window (name)
+  "Delete the window showing the buffer called NAME, then kill the buffer."
+  (let ((buffer (get-buffer name)))
     (when (buffer-live-p buffer)
       (let ((window (get-buffer-window buffer)))
         (when (window-live-p window)
           (ignore-errors (delete-window window))))
-      (kill-buffer buffer)))
+      (kill-buffer buffer))))
+
+(defun my-forge-ediff-review--on-cleanup ()
+  "Tear down the side windows and review session when the engine cleans up."
+  (my-forge-ediff-review--kill-buffer-and-window
+   my-forge-ediff-review--sidebar-name)
+  (my-forge-ediff-review--kill-buffer-and-window
+   my-forge-ediff-review--conversation-buffer-name)
   (setq my-magit-ediff-navigation-function
         #'my-magit-ediff--prompt-navigation)
   (remove-hook 'my-magit-ediff-start-hook
                #'my-forge-ediff-review--show-sidebar)
+  (remove-hook 'my-magit-ediff-start-hook
+               #'my-forge-ediff-review--show-conversation-on-start)
   (remove-hook 'my-magit-ediff-cleanup-hook
                #'my-forge-ediff-review--on-cleanup)
   (setq my-forge-ediff-review--session nil))
@@ -1226,6 +1528,8 @@ commit in a `magit-show-commit' buffer."
         #'my-forge-ediff-review--navigation)
   (add-hook 'my-magit-ediff-start-hook
             #'my-forge-ediff-review--show-sidebar)
+  (add-hook 'my-magit-ediff-start-hook
+            #'my-forge-ediff-review--show-conversation-on-start)
   (add-hook 'my-magit-ediff-cleanup-hook
             #'my-forge-ediff-review--on-cleanup))
 

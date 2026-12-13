@@ -5,7 +5,7 @@ Guidance for Claude Code when working in this repository.
 ## Run CI checks locally before opening a PR
 
 Linters live at the monorepo root and run per language, not per
-subdirectory: `.github/workflows/lint.yml` calls `scripts/lint.sh` for
+subdirectory: `.github/workflows/lint.yml` calls `scripts/lint.py` for
 shell, Markdown, YAML, Python, Ansible, and trailing whitespace.
 Skill-specific jobs (Docker image builds, smoke tests, dependency audits,
 the README skills-link check, the skill-symlink check) stay in
@@ -17,7 +17,7 @@ request and fix any failures.
 Run the repository linter from the monorepo root:
 
 ```bash
-scripts/lint.sh markdown
+scripts/lint.py markdown
 ```
 
 The linter feeds markdownlint-cli2 the list of tracked Markdown files, so
@@ -69,7 +69,7 @@ bash scripts/tests/link-skills-test.sh
 ### Run every check together
 
 ```bash
-../scripts/lint.sh markdown \
+../scripts/lint.py markdown \
   && python3 scripts/check-readme-skills.py \
   && python3 -m unittest discover -s scripts/tests -t scripts/tests \
   && bash scripts/tests/link-skills-test.sh
@@ -124,6 +124,25 @@ make an equally strong, written argument here.
   environment), so a container would need that credential punched through to it,
   which weakens isolation.
 - The script uploads only the files named on its command line.
+
+Treat this as a one-off, not a precedent.
+
+### Documented exception: `pr-walkthrough` runs `gh` and a loopback server on the host
+
+`skills/pr-walkthrough` reads the pull request with `gh` and serves the page it
+renders from `branch-review/scripts/serve_walkthrough.py` on the host. The
+exception rests on these facts:
+
+- The skill carries no credential of its own. `gh` authenticates from the
+  host's own login, and the skill allows only the read-only `gh pr view` and
+  `gh issue view`.
+- The server binds `127.0.0.1` only. It rejects requests whose `Host` or
+  `Origin` is not its own, and accepts a POST only as `application/json`.
+- The server serves one generated file, `WALKTHROUGH.html`, and the reader's
+  messages as JSON. It writes only inside the directory that holds the page,
+  and makes no outbound request.
+- The browser that shows the page runs on the host, so a container would need
+  a published port, which widens the exposure.
 
 Treat this as a one-off, not a precedent.
 
@@ -215,7 +234,7 @@ Every Docker-backed skill must satisfy these jobs:
 
 - The `shell` job of `.github/workflows/lint.yml` — shellcheck over every
   shell script in the monorepo, this skill's `run.sh` and
-  `tests/smoke.sh` included. Run it locally with `../scripts/lint.sh shell`.
+  `tests/smoke.sh` included. Run it locally with `../scripts/lint.py shell`.
 - A `<name>-image` job in `.github/workflows/skills-ci.yml` that runs
   `docker build` and then executes the skill's `tests/smoke.sh`.
 - A per-language dependency audit job (e.g. `npm audit`) when the skill
