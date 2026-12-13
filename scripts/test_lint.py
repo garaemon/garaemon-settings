@@ -5,6 +5,7 @@ import dataclasses
 import io
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -90,6 +91,32 @@ class IsTemplatePathTest(unittest.TestCase):
         self.assertFalse(lint.is_template_path("mytemplates/README.md"))
 
 
+class BuildUvRunCommandTest(unittest.TestCase):
+    def test_should_run_the_locked_dev_tool(self) -> None:
+        self.assertEqual(
+            lint.build_uv_run_command(lint.DevTool.RUFF, ["check", "a.py"]),
+            ["uv", "run", "--locked", "ruff", "check", "a.py"],
+        )
+
+
+class DevToolTest(unittest.TestCase):
+    def test_should_declare_every_dev_tool_in_the_dev_group(self) -> None:
+        pyproject = tomllib.loads((lint.REPO_ROOT / "pyproject.toml").read_text())
+        dev_requirements = " ".join(pyproject["dependency-groups"]["dev"])
+        missing_tools = [
+            tool.value
+            for tool in lint.DevTool
+            if f"{tool.value}==" not in dev_requirements
+        ]
+        self.assertEqual(missing_tools, [])
+
+
+class BuildChildEnvironmentTest(unittest.TestCase):
+    def test_should_drop_virtual_env(self) -> None:
+        with mock.patch.dict(lint.os.environ, {"VIRTUAL_ENV": "/script-env"}):
+            self.assertNotIn("VIRTUAL_ENV", lint.build_child_environment())
+
+
 class BuildUvxCommandTest(unittest.TestCase):
     def test_should_pin_package_version(self) -> None:
         tool = lint.PythonTool(package="ruff", version="1.2.3")
@@ -167,15 +194,12 @@ class LintPythonTest(unittest.TestCase):
     def test_should_type_check_with_pyright(self) -> None:
         runner = self.run_lint_python([True, True])
         type_check_command = runner.call_args_list[1].args[0]
-        self.assertIn(f"pyright=={lint.PYRIGHT.version}", type_check_command)
+        self.assertEqual(type_check_command[:4], ["uv", "run", "--locked", "pyright"])
 
     def test_should_leave_templates_out_of_the_type_check(self) -> None:
         runner = self.run_lint_python([True, True])
         type_check_command = runner.call_args_list[1].args[0]
         self.assertNotIn("skills/init/templates/python/app.py", type_check_command)
-
-    def test_should_let_pyright_resolve_pytest(self) -> None:
-        self.assertIn(f"pytest=={lint.PYTEST_VERSION}", lint.PYRIGHT.uvx_options)
 
 
 class LintWhitespaceTest(unittest.TestCase):

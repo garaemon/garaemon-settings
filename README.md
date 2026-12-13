@@ -158,8 +158,11 @@ startup files, and `ansible/.ansible-lint` covers the playbooks.
 The script runs through [uv](https://docs.astral.sh/uv/), which supplies
 Python 3.11 or later. The linters arrive in three ways:
 
-- `uvx` fetches the pinned versions of ruff, pyright, yamllint, and
-  ansible-lint. The `python` target runs ruff, then the pyright type check.
+- `uv run` installs ruff, pyright, and yamllint from the dev dependency
+  group of the root `pyproject.toml`, at the versions that `uv.lock` pins.
+  The `python` target runs ruff, then the pyright type check.
+- `uvx` fetches the pinned version of ansible-lint, which needs Python 3.14
+  and therefore stays out of `uv.lock`.
 - `npx` fetches the pinned version of markdownlint-cli2, so the `markdown`
   target needs Node.js.
 - ShellCheck must already be on the `PATH`.

@@ -29,12 +29,23 @@ from typing import assert_never
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
+class DevTool(enum.StrEnum):
+    """A console script of the dev dependency group in pyproject.toml.
+
+    uv.lock pins its version, along with every transitive dependency.
+    """
+
+    RUFF = "ruff"
+    PYRIGHT = "pyright"
+    YAMLLINT = "yamllint"
+
+
 @dataclasses.dataclass(frozen=True)
 class PythonTool:
-    """A linter published on PyPI whose console script shares the package name.
+    """A linter that uvx fetches at a pinned version, outside uv.lock.
 
-    uvx_options go before the package, such as ("--python", "3.14") to pick
-    the interpreter.
+    The console script shares the package name. uvx_options go before the
+    package, such as ("--python", "3.14") to pick the interpreter.
     """
 
     package: str
@@ -44,15 +55,9 @@ class PythonTool:
 
 # Pinned so a new upstream rule does not turn a green branch red on its own.
 MARKDOWNLINT_CLI2_VERSION = "0.23.2"
-RUFF = PythonTool(package="ruff", version="0.17.6")
-YAMLLINT = PythonTool(package="yamllint", version="1.38.0")
-# The tests import pytest, so pyright runs where it can resolve that import.
-PYTEST_VERSION = "9.2.0"
-PYRIGHT = PythonTool(
-    package="pyright", version="1.1.414", uvx_options=("--with", f"pytest=={PYTEST_VERSION}")
-)
-# ansible-core supports Python up to 3.14, and ansible-lint fails on 3.15 with
-# "module 'dataclasses' has no attribute '_is_type'".
+# ansible-lint stays out of uv.lock: ansible-core supports Python up to 3.14,
+# and ansible-lint fails on 3.15 with "module 'dataclasses' has no attribute
+# '_is_type'", while the dev group follows requires-python upward.
 ANSIBLE_LINT = PythonTool(
     package="ansible-lint", version="26.11.1", uvx_options=("--python", "3.14")
 )
@@ -136,7 +141,7 @@ def run_lint_target(target: LintTarget) -> bool:
         case LintTarget.JAVASCRIPT:
             return lint_javascript()
         case LintTarget.YAML:
-            return run_python_tool_on_files(YAMLLINT, [], ["*.yml", "*.yaml"])
+            return run_dev_tool_on_files(DevTool.YAMLLINT, ["*.yml", "*.yaml"])
         case LintTarget.PYTHON:
             return lint_python()
         case LintTarget.ANSIBLE:
@@ -211,27 +216,37 @@ def lint_whitespace() -> bool:
 def lint_python() -> bool:
     """Run ruff, then the pyright type check even when ruff fails.
 
+    pyright resolves the pytest import of the tests from the uv environment.
     Skill templates are left out of the type check: they import modules of
     the project they scaffold, which this repository never installs.
     """
-    if not require_command("uvx"):
+    if not require_command("uv"):
         return False
     python_files = list_git_files(["*.py"])
-    ruff_passed = run_command(build_uvx_command(RUFF, ["check", *python_files]))
+    ruff_passed = run_command(
+        build_uv_run_command(DevTool.RUFF, ["check", *python_files])
+    )
     type_checked_files = [path for path in python_files if not is_template_path(path)]
-    pyright_passed = run_command(build_uvx_command(PYRIGHT, type_checked_files))
+    pyright_passed = run_command(
+        build_uv_run_command(DevTool.PYRIGHT, type_checked_files)
+    )
     return ruff_passed and pyright_passed
 
 
-def run_python_tool_on_files(
-    tool: PythonTool, arguments: list[str], pathspecs: list[str]
-) -> bool:
-    """Run a PyPI linter on the tracked files that match the given pathspecs."""
-    if not require_command("uvx"):
+def run_dev_tool_on_files(tool: DevTool, pathspecs: list[str]) -> bool:
+    """Run a dev tool on the tracked files that match the given pathspecs."""
+    if not require_command("uv"):
         return False
-    return run_command(
-        build_uvx_command(tool, [*arguments, *list_git_files(pathspecs)])
-    )
+    return run_command(build_uv_run_command(tool, list_git_files(pathspecs)))
+
+
+def build_uv_run_command(tool: DevTool, arguments: list[str]) -> list[str]:
+    """Return a uv command line that runs a dev tool at its uv.lock version.
+
+    --locked fails when uv.lock is out of date with pyproject.toml, instead of
+    resolving the tools again.
+    """
+    return ["uv", "run", "--locked", tool.value, *arguments]
 
 
 def build_uvx_command(tool: PythonTool, arguments: list[str]) -> list[str]:
@@ -285,7 +300,23 @@ def require_command(command_name: str) -> bool:
 
 
 def run_command(command: list[str], working_directory: Path = REPO_ROOT) -> bool:
-    return subprocess.run(command, cwd=working_directory).returncode == 0
+    return (
+        subprocess.run(
+            command, cwd=working_directory, env=build_child_environment()
+        ).returncode
+        == 0
+    )
+
+
+def build_child_environment() -> dict[str, str]:
+    """Return this process's environment without VIRTUAL_ENV.
+
+    `uv run --script` points VIRTUAL_ENV at the environment of this script, and
+    a nested `uv run` warns on every call that it ignores that environment.
+    """
+    return {
+        name: value for name, value in os.environ.items() if name != "VIRTUAL_ENV"
+    }
 
 
 if __name__ == "__main__":
