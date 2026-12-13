@@ -51,20 +51,31 @@ jobs:
         run: >-
           python dotfiles/scripts/ci/update_pinned_tool.py
           --tool ${{ matrix.tool }} dotfiles/install.sh
+      # The pull request is opened with a GitHub App token, not GITHUB_TOKEN.
+      # GitHub does not start workflows for events made with GITHUB_TOKEN, so
+      # a pull request opened with it never runs Lint or Dotfiles Test, and
+      # auto-merge would either wait forever or merge untested. An App token
+      # does trigger them, and the merge it schedules also runs the push CI
+      # on main.
+      - name: Create GitHub App token
+        if: steps.bump.outputs.changed == 'true'
+        id: app-token
+        # Pinned by commit SHA because the token it mints can write here.
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          client-id: ${{ vars.PINNED_TOOLS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PINNED_TOOLS_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - name: Open pull request
+        id: cpr
         if: steps.bump.outputs.changed == 'true'
         # Pinned by commit SHA because this action runs with contents:write
         # and pull-requests:write. The v6 floating tag would let upstream
         # tag rewrites silently change what runs in this repo.
-        #
-        # NOTE: PRs created with the default GITHUB_TOKEN do not trigger
-        # downstream workflow runs (Lint, Test) on the resulting PR --
-        # GitHub suppresses these to prevent recursion. Reviewers should
-        # close-and-reopen the PR (or push an empty commit) to force CI
-        # to run, or the maintainer can switch this token to a fine-grained
-        # PAT / GitHub App token in the future.
         uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1  # v8.1.3
         with:
+          token: ${{ steps.app-token.outputs.token }}
           branch: auto/bump-${{ matrix.tool }}-v${{ steps.bump.outputs.version }}
           base: main
           title: "Bump ${{ matrix.tool }} to v${{ steps.bump.outputs.version }}"
@@ -82,6 +93,20 @@ jobs:
           add-paths: dotfiles/install.sh
           delete-branch: true
           # Request review from the repository owner. PRs are authored by
-          # github-actions[bot], so the owner is never the author and the
-          # self-review restriction does not apply.
+          # the GitHub App's bot account, so the owner is never the author
+          # and the self-review restriction does not apply.
           reviewers: ${{ github.repository_owner }}
+      # GitHub merges the pull request by itself once the required checks on
+      # main pass. The upstream release is already at least
+      # MIN_RELEASE_AGE_DAYS old, because update_pinned_tool.py skips newer
+      # ones, so auto-merge keeps that cooldown.
+      - name: Enable auto-merge
+        if: >-
+          steps.bump.outputs.changed == 'true' &&
+          steps.cpr.outputs.pull-request-number != '' &&
+          steps.cpr.outputs.pull-request-operation != 'closed'
+        # A merge commit matches how earlier bump pull requests were merged.
+        run: gh pr merge --auto --merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY"
+        env:
+          PR_NUMBER: ${{ steps.cpr.outputs.pull-request-number }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
