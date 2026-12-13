@@ -38,6 +38,8 @@ def run_chezmoi_apply(tmp_path, existing_settings_text):
 
     Pass None to leave settings.json absent, as on a fresh machine.
     """
+    # pytestmark skips this module when chezmoi is missing.
+    assert CHEZMOI_PATH is not None
     home_dir = tmp_path / "home"
     settings_path = home_dir / SETTINGS_RELATIVE_PATH
     settings_path.parent.mkdir(parents=True, exist_ok=True)

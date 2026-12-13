@@ -145,6 +145,39 @@ class MainTest(unittest.TestCase):
         self.assertEqual(main_run.exit_status, 0)
 
 
+class LintPythonTest(unittest.TestCase):
+    def run_lint_python(self, results: list[bool]) -> mock.MagicMock:
+        python_files = ["a.py", "skills/init/templates/python/app.py"]
+        with (
+            mock.patch.object(lint, "require_command", return_value=True),
+            mock.patch.object(lint, "list_git_files", return_value=python_files),
+            mock.patch.object(lint, "run_command", side_effect=results) as runner,
+        ):
+            self.lint_python_result = lint.lint_python()
+        return runner
+
+    def test_should_type_check_after_ruff_fails(self) -> None:
+        runner = self.run_lint_python([False, True])
+        self.assertEqual(runner.call_count, 2)
+
+    def test_should_fail_when_the_type_check_fails(self) -> None:
+        self.run_lint_python([True, False])
+        self.assertFalse(self.lint_python_result)
+
+    def test_should_type_check_with_pyright(self) -> None:
+        runner = self.run_lint_python([True, True])
+        type_check_command = runner.call_args_list[1].args[0]
+        self.assertIn(f"pyright=={lint.PYRIGHT.version}", type_check_command)
+
+    def test_should_leave_templates_out_of_the_type_check(self) -> None:
+        runner = self.run_lint_python([True, True])
+        type_check_command = runner.call_args_list[1].args[0]
+        self.assertNotIn("skills/init/templates/python/app.py", type_check_command)
+
+    def test_should_let_pyright_resolve_pytest(self) -> None:
+        self.assertIn(f"pytest=={lint.PYTEST_VERSION}", lint.PYRIGHT.uvx_options)
+
+
 class LintWhitespaceTest(unittest.TestCase):
     def run_with_git_grep_status(self, returncode: int) -> bool:
         completed = subprocess.CompletedProcess(args=[], returncode=returncode)
