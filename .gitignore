@@ -16,3 +16,5 @@ ansible/.ansible/
 /REVIEW.html
 .worktrees/
 __pycache__/
+# The environment uv creates from pyproject.toml and uv.lock.
+.venv/
