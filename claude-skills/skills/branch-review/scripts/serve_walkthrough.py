@@ -336,7 +336,12 @@ class WalkthroughRequestHandler(BaseHTTPRequestHandler):
         self.send_body(status, json.dumps(payload).encode("utf-8"), "application/json")
 
     def list_own_hosts(self) -> tuple[str, ...]:
-        port = self.server.server_address[1]
+        address = self.server.server_address
+        # A loopback TCP server always has a (host, port) address; only a Unix
+        # socket server would have a path here.
+        if not isinstance(address, tuple):
+            raise ValueError(f"the server has no TCP address: {address!r}")
+        port = address[1]
         return (f"{LOOPBACK_ADDRESS}:{port}", f"localhost:{port}")
 
     def is_own_host(self) -> bool:
