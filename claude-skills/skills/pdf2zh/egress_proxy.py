@@ -1,10 +1,13 @@
 """Relay traffic out of an internal Docker network, but only to fixed targets.
 
 run.sh runs this proxy as the only route out of the internal Docker network
-that the pdf2zh container sits on. The proxy tunnels CONNECT requests to an
-allowlist of host:port pairs, such as the Gemini API. The proxy never decrypts
-traffic and refuses every other request method, so plain HTTP cannot leave the
-network.
+that the pdf2zh container sits on. The proxy offers two modes:
+
+- CONNECT tunnels to an allowlist of host:port pairs, for HTTPS APIs such as
+  Gemini. The proxy never decrypts traffic and refuses every other request
+  method, so plain HTTP cannot leave the network.
+- Raw TCP forwards from a local port to one fixed target, for plain-HTTP
+  services such as a host-side Ollama.
 """
 
 import argparse
@@ -120,6 +123,43 @@ async def handle_client(
     )
 
 
+@dataclass(frozen=True)
+class PortForward:
+    """A local port whose connections are relayed to one fixed target."""
+
+    listen_port: int
+    target: ConnectTarget
+
+
+def parse_forward(text: str) -> PortForward | None:
+    """Returns the forward named by LISTEN_PORT=host:port, or None if malformed."""
+    port_text, separator, target_text = text.partition("=")
+    target = parse_target(target_text)
+    if not separator or not port_text.isdigit() or target is None:
+        return None
+    return PortForward(listen_port=int(port_text), target=target)
+
+
+async def relay_to_target(
+    client_reader: asyncio.StreamReader,
+    client_writer: asyncio.StreamWriter,
+    target: ConnectTarget,
+) -> None:
+    try:
+        upstream_reader, upstream_writer = await asyncio.wait_for(
+            asyncio.open_connection(target.host, target.port),
+            UPSTREAM_CONNECT_TIMEOUT_SECONDS,
+        )
+    except (OSError, asyncio.TimeoutError) as error:
+        logger.warning("cannot reach %s: %s", target.format(), error)
+        client_writer.close()
+        return
+    await asyncio.gather(
+        copy_stream(client_reader, upstream_writer),
+        copy_stream(upstream_reader, client_writer),
+    )
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=3128)
@@ -129,9 +169,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=[],
         help="host:port that clients may tunnel to; repeat for more targets",
     )
+    parser.add_argument(
+        "--forward",
+        action="append",
+        default=[],
+        help="LISTEN_PORT=host:port to relay raw TCP to a fixed target, for "
+        "plain-HTTP services such as Ollama; repeat for more ports",
+    )
     args = parser.parse_args(argv)
-    if not args.allow:
-        parser.error("give at least one --allow")
+    if not args.allow and not args.forward:
+        parser.error("give at least one --allow or --forward")
     return args
 
 
@@ -141,6 +188,14 @@ def build_allowlist(allow_args: list[str]) -> frozenset[ConnectTarget]:
     if None in targets:
         sys.exit(f"egress_proxy: malformed --allow value in {allow_args}")
     return frozenset(target for target in targets if target is not None)
+
+
+def build_forwards(forward_args: list[str]) -> list[PortForward]:
+    """Returns the parsed forwards; exits with status 1 on a malformed entry."""
+    forwards = [parse_forward(text) for text in forward_args]
+    if None in forwards:
+        sys.exit(f"egress_proxy: malformed --forward value in {forward_args}")
+    return [forward for forward in forwards if forward is not None]
 
 
 async def start_connect_server(
@@ -157,11 +212,29 @@ async def start_connect_server(
     return server
 
 
-async def serve(port: int, allowed_targets: frozenset[ConnectTarget]) -> None:
-    server = await start_connect_server(port, allowed_targets)
+async def start_forward_server(forward: PortForward) -> asyncio.Server:
+    server = await asyncio.start_server(
+        lambda reader, writer: relay_to_target(reader, writer, forward.target),
+        host="0.0.0.0",
+        port=forward.listen_port,
+    )
+    logger.info(
+        "forwarding port %d to %s", forward.listen_port, forward.target.format()
+    )
+    return server
+
+
+async def serve(
+    port: int,
+    allowed_targets: frozenset[ConnectTarget],
+    forwards: list[PortForward],
+) -> None:
+    servers = [await start_forward_server(forward) for forward in forwards]
+    if allowed_targets:
+        servers.append(await start_connect_server(port, allowed_targets))
     # run.sh and the smoke test wait for this line before starting clients.
     logger.info("listening")
-    await server.serve_forever()
+    await asyncio.gather(*(server.serve_forever() for server in servers))
 
 
 def main() -> None:
@@ -169,7 +242,9 @@ def main() -> None:
         level=logging.INFO, stream=sys.stderr, format="egress_proxy: %(message)s"
     )
     args = parse_args(sys.argv[1:])
-    asyncio.run(serve(args.port, build_allowlist(args.allow)))
+    asyncio.run(
+        serve(args.port, build_allowlist(args.allow), build_forwards(args.forward))
+    )
 
 
 if __name__ == "__main__":

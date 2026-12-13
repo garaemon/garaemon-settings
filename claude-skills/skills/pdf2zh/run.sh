@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Wrapper that runs the pdf2zh-next CLI inside a hardened Docker container.
-# Mounts the input PDF and Gemini API key read-only and the output dir
-# read-write, then passes all translation-related args through to pdf2zh.
+# Mounts the input PDF (and the Gemini API key when Gemini is used) read-only
+# and the output dir read-write, then passes all translation-related args
+# through to pdf2zh.
 
 set -euo pipefail
 
@@ -13,8 +14,13 @@ readonly KEY_PATH="${GEMINI_KEY_FILE:-${DEFAULT_KEY_PATH}}"
 readonly DEFAULT_OUTPUT_DIR="/tmp/pdf2zh"
 readonly DEFAULT_SOURCE_LANG="en"
 readonly DEFAULT_TARGET_LANG="ja"
-readonly DEFAULT_MODEL="${PDF2ZH_GEMINI_MODEL:-gemini-3.5-flash}"
+readonly DEFAULT_GEMINI_MODEL="${PDF2ZH_GEMINI_MODEL:-gemini-3.5-flash}"
+readonly DEFAULT_OLLAMA_MODEL="${PDF2ZH_OLLAMA_MODEL:-gemma3:4b}"
 readonly GEMINI_API_TARGET="generativelanguage.googleapis.com:443"
+# On Linux the host's Ollama must listen on the docker0 address, for example
+# OLLAMA_HOST=172.17.0.1:11434; Docker Desktop reaches host loopback itself.
+readonly OLLAMA_HOST_TARGET="host.docker.internal:11434"
+readonly OLLAMA_PORT=11434
 readonly EGRESS_PROXY_PORT=3128
 readonly RUN_ID="$$-${RANDOM}"
 readonly INTERNAL_NETWORK="pdf2zh-internal-${RUN_ID}"
@@ -27,11 +33,13 @@ die() {
 
 usage() {
   cat >&2 <<'EOF'
-Usage: run.sh <input.pdf> [--output DIR] [--source-lang LANG]
-                          [--target-lang LANG] [--model MODEL]
-                          [--pages RANGE] [-- <extra pdf2zh args>]
+Usage: run.sh <input.pdf> [--engine gemini|ollama] [--output DIR]
+                          [--source-lang LANG] [--target-lang LANG]
+                          [--model MODEL] [--pages RANGE]
+                          [-- <extra pdf2zh args>]
 
-Translate a PDF with pdf2zh-next (PDFMathTranslate-next) using Gemini. Outputs
+Translate a PDF with pdf2zh-next (PDFMathTranslate-next) using Gemini, or a
+local Ollama on the host with --engine ollama. Outputs
 <basename>-mono.pdf and <basename>-dual.pdf under the output directory.
 EOF
 }
@@ -78,7 +86,8 @@ parse_args() {
   OUTPUT_DIR="${DEFAULT_OUTPUT_DIR}"
   SOURCE_LANG="${DEFAULT_SOURCE_LANG}"
   TARGET_LANG="${DEFAULT_TARGET_LANG}"
-  MODEL="${DEFAULT_MODEL}"
+  ENGINE="gemini"
+  MODEL=""
   PAGES=""
   EXTRA_ARGS=()
 
@@ -87,6 +96,11 @@ parse_args() {
       -h|--help)
         usage
         exit 0
+        ;;
+      --engine)
+        [[ $# -ge 2 ]] || die "--engine requires a value"
+        ENGINE="$2"
+        shift 2
         ;;
       --output)
         [[ $# -ge 2 ]] || die "--output requires a value"
@@ -135,6 +149,15 @@ parse_args() {
     usage
     exit 2
   fi
+  select_engine_defaults
+}
+
+select_engine_defaults() {
+  case "${ENGINE}" in
+    gemini) MODEL="${MODEL:-${DEFAULT_GEMINI_MODEL}}" ;;
+    ollama) MODEL="${MODEL:-${DEFAULT_OLLAMA_MODEL}}" ;;
+    *) die "--engine must be gemini or ollama, not '${ENGINE}'" ;;
+  esac
 }
 
 ensure_input_pdf() {
@@ -173,10 +196,23 @@ run_container() {
     --lang-out "${TARGET_LANG}"
     --output /output
     --watermark-output-mode no_watermark
-    --gemini-model "${MODEL}"
   )
   if [[ -n "${PAGES}" ]]; then
     pdf2zh_args+=(--pages "${PAGES}")
+  fi
+  local engine_docker_args=(-e "TRANSLATION_ENGINE=${ENGINE}")
+  if [[ "${ENGINE}" == "gemini" ]]; then
+    pdf2zh_args+=(--gemini-model "${MODEL}")
+    engine_docker_args+=(
+      -e "HTTPS_PROXY=http://${EGRESS_PROXY_NAME}:${EGRESS_PROXY_PORT}"
+      -e "HTTP_PROXY=http://${EGRESS_PROXY_NAME}:${EGRESS_PROXY_PORT}"
+      -v "${KEY_PATH}:/secrets/gemini.key:ro"
+    )
+  else
+    pdf2zh_args+=(
+      --ollama-model "${MODEL}"
+      --ollama-host "http://${EGRESS_PROXY_NAME}:${OLLAMA_PORT}"
+    )
   fi
   if (( ${#EXTRA_ARGS[@]} > 0 )); then
     pdf2zh_args+=("${EXTRA_ARGS[@]}")
@@ -184,8 +220,7 @@ run_container() {
 
   docker run --rm \
     --network "${INTERNAL_NETWORK}" \
-    -e "HTTPS_PROXY=http://${EGRESS_PROXY_NAME}:${EGRESS_PROXY_PORT}" \
-    -e "HTTP_PROXY=http://${EGRESS_PROXY_NAME}:${EGRESS_PROXY_PORT}" \
+    "${engine_docker_args[@]}" \
     --read-only --tmpfs /tmp \
     --cap-drop ALL \
     --security-opt no-new-privileges \
@@ -193,17 +228,26 @@ run_container() {
     -w /output \
     -v "${input_abs}:/input/${basename}:ro" \
     -v "${output_abs}:/output" \
-    -v "${KEY_PATH}:/secrets/gemini.key:ro" \
     "${IMAGE_TAG}" "${pdf2zh_args[@]}"
 }
 
 # Puts the translator on an internal network with no route out, and starts
 # a proxy on both that network and the default bridge. The proxy reaches only
-# the Gemini API, so pdf2zh cannot send the PDF or the key anywhere else.
+# the Gemini API, or only the host's Ollama port, so pdf2zh cannot send the
+# PDF or the key anywhere else.
 start_egress_proxy() {
+  local proxy_docker_args=()
+  local proxy_args=()
+  if [[ "${ENGINE}" == "gemini" ]]; then
+    proxy_args=(--port "${EGRESS_PROXY_PORT}" --allow "${GEMINI_API_TARGET}")
+  else
+    proxy_docker_args=(--add-host "host.docker.internal:host-gateway")
+    proxy_args=(--forward "${OLLAMA_PORT}=${OLLAMA_HOST_TARGET}")
+  fi
   trap stop_egress_proxy EXIT
   docker network create --internal "${INTERNAL_NETWORK}" >/dev/null
   docker run -d --rm \
+    ${proxy_docker_args[@]+"${proxy_docker_args[@]}"} \
     --name "${EGRESS_PROXY_NAME}" \
     --network bridge \
     --read-only \
@@ -211,10 +255,23 @@ start_egress_proxy() {
     --security-opt no-new-privileges \
     --memory 128m --cpus 0.5 \
     --entrypoint python \
-    "${IMAGE_TAG}" -I /app/egress_proxy.py \
-    --port "${EGRESS_PROXY_PORT}" --allow "${GEMINI_API_TARGET}" >/dev/null
+    "${IMAGE_TAG}" -I /app/egress_proxy.py "${proxy_args[@]}" >/dev/null
   docker network connect "${INTERNAL_NETWORK}" "${EGRESS_PROXY_NAME}"
   wait_for_egress_proxy
+  if [[ "${ENGINE}" == "ollama" ]]; then
+    ensure_ollama_reachable
+  fi
+}
+
+ensure_ollama_reachable() {
+  if ! docker exec "${EGRESS_PROXY_NAME}" python -I -c '
+import socket, sys
+host, port = sys.argv[1].rsplit(":", 1)
+socket.create_connection((host, int(port)), timeout=5).close()
+' "${OLLAMA_HOST_TARGET}" >/dev/null 2>&1; then
+    die "cannot reach Ollama at ${OLLAMA_HOST_TARGET} from Docker. Start Ollama
+listening on the docker0 address, e.g. OLLAMA_HOST=172.17.0.1:11434 ollama serve"
+  fi
 }
 
 wait_for_egress_proxy() {
@@ -255,7 +312,9 @@ rename_outputs() {
 main() {
   parse_args "$@"
   ensure_image_exists
-  ensure_key_file_safe
+  if [[ "${ENGINE}" == "gemini" ]]; then
+    ensure_key_file_safe
+  fi
   ensure_input_pdf
   ensure_output_dir
   start_egress_proxy

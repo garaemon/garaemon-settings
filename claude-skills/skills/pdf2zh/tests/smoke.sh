@@ -147,6 +147,49 @@ test_api_key_flag_rejected() {
   echo "  OK"
 }
 
+test_ollama_mode_needs_no_key() {
+  echo "Test: Ollama mode starts without a Gemini key"
+  local output
+  local exit_status=0
+  output=$(docker run --rm --network none --read-only --tmpfs /tmp \
+      -e TRANSLATION_ENGINE=ollama \
+      "${IMAGE}" --help 2>&1) || exit_status=$?
+  if (( exit_status != 0 )); then
+    fail "expected --help in Ollama mode to exit 0; got ${exit_status}. output: ${output}"
+  fi
+  echo "  OK"
+}
+
+test_ollama_mode_rejects_gemini() {
+  echo "Test: Ollama mode rejects switching back to Gemini"
+  local output
+  local exit_status=0
+  output=$(docker run --rm --network none \
+      -e TRANSLATION_ENGINE=ollama \
+      "${IMAGE}" /input/paper.pdf --gemini 2>&1) || exit_status=$?
+  if (( exit_status == 0 )); then
+    fail "expected --gemini to be rejected in Ollama mode; got exit 0"
+  fi
+  grep -q "not allowed" <<<"${output}" \
+    || fail "expected 'not allowed'; got: ${output}"
+  echo "  OK"
+}
+
+test_unknown_engine_rejected() {
+  echo "Test: entrypoint rejects an unknown TRANSLATION_ENGINE"
+  local output
+  local exit_status=0
+  output=$(docker run --rm --network none \
+      -e TRANSLATION_ENGINE=siliconflowfree \
+      "${IMAGE}" --help 2>&1) || exit_status=$?
+  if (( exit_status == 0 )); then
+    fail "expected an unknown engine to be rejected; got exit 0"
+  fi
+  grep -q "TRANSLATION_ENGINE" <<<"${output}" \
+    || fail "expected stderr to mention TRANSLATION_ENGINE; got: ${output}"
+  echo "  OK"
+}
+
 readonly PROXY_TEST_SUFFIX="smoke-$$"
 readonly PROXY_TEST_NETWORK="pdf2zh-${PROXY_TEST_SUFFIX}"
 readonly PROXY_TEST_PROXY="pdf2zh-proxy-${PROXY_TEST_SUFFIX}"
@@ -179,7 +222,8 @@ start_proxy_fixture() {
   docker run -d --rm --name "${PROXY_TEST_PROXY}" \
       --network "${PROXY_TEST_NETWORK}" --read-only \
       --entrypoint python "${IMAGE}" \
-      -I /app/egress_proxy.py --allow "${PROXY_TEST_UPSTREAM}:8000" >/dev/null
+      -I /app/egress_proxy.py --allow "${PROXY_TEST_UPSTREAM}:8000" \
+      --forward "9000=${PROXY_TEST_UPSTREAM}:8000" >/dev/null
   local attempt
   for attempt in $(seq 1 50); do
     if docker logs "${PROXY_TEST_PROXY}" 2>&1 | grep -q "listening"; then
@@ -228,12 +272,28 @@ test_proxy_rejects_plain_http() {
   echo "  OK"
 }
 
+test_proxy_forwards_fixed_port() {
+  echo "Test: egress proxy forwards a fixed port to its configured target"
+  local output
+  output=$(docker run --rm --network "${PROXY_TEST_NETWORK}" --entrypoint python \
+      "${IMAGE}" -I -c '
+import socket, sys
+sock = socket.create_connection((sys.argv[1], 9000), timeout=10)
+sock.sendall(b"GET / HTTP/1.0\r\n\r\n")
+print(sock.recv(4096).decode().splitlines()[0])
+' "${PROXY_TEST_PROXY}") || fail "client failed: ${output}"
+  grep -q "^HTTP/1.0 200" <<<"${output}" \
+    || fail "expected the upstream to answer 200 through the forward; got: ${output}"
+  echo "  OK"
+}
+
 run_proxy_tests() {
   trap stop_proxy_fixture EXIT
   start_proxy_fixture
   test_proxy_tunnels_allowed_target
   test_proxy_rejects_unlisted_target
   test_proxy_rejects_plain_http
+  test_proxy_forwards_fixed_port
   stop_proxy_fixture
   trap - EXIT
 }
@@ -250,6 +310,9 @@ main() {
   test_term_engine_rejected
   test_rpc_doclayout_rejected
   test_api_key_flag_rejected
+  test_ollama_mode_needs_no_key
+  test_ollama_mode_rejects_gemini
+  test_unknown_engine_rejected
   run_proxy_tests
   echo "All pdf2zh smoke tests passed."
 }
