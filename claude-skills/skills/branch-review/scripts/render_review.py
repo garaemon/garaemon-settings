@@ -377,6 +377,8 @@ def collect_fenced_block(lines: Sequence[str], start: int) -> tuple[MarkdownBloc
     typo in a review body degrades to a long code block instead of no report.
     """
     fence_match = FENCE_PATTERN.match(lines[start])
+    if fence_match is None:
+        raise ValueError(f"line {start} opens no code fence: {lines[start]!r}")
     opening_length = len(fence_match.group(1))
     block = MarkdownBlock("code", language=fence_match.group(2))
     index = start + 1

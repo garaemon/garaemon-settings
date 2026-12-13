@@ -332,7 +332,12 @@ def send_json(handler: BaseHTTPRequestHandler, status: HTTPStatus, payload: Any)
 
 def list_own_hosts(handler: BaseHTTPRequestHandler) -> tuple[str, ...]:
     """Return the Host values that name the server answering this request."""
-    port = handler.server.server_address[1]
+    address = handler.server.server_address
+    # A loopback TCP server always has a (host, port) address; only a Unix
+    # socket server would have a path here.
+    if not isinstance(address, tuple):
+        raise ValueError(f"the server has no TCP address: {address!r}")
+    port = address[1]
     return (f"{LOOPBACK_ADDRESS}:{port}", f"localhost:{port}")
 
 
