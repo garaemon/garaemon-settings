@@ -63,8 +63,8 @@ jobs:
         # Pinned by commit SHA because the token it mints can write here.
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
         with:
-          client-id: ${{ vars.PINNED_TOOLS_APP_CLIENT_ID }}
-          private-key: ${{ secrets.PINNED_TOOLS_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
       - name: Open pull request
