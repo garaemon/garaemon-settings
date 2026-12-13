@@ -1,0 +1,85 @@
+- name: Install Claude desktop app
+  when:
+    - ansible_facts.os_family == "Debian"
+    - ansible_facts.architecture in ["x86_64", "aarch64"]
+  block:
+    - name: Check if Claude desktop is already installed
+      command: which claude-desktop
+      register: claude_desktop_installed
+      ignore_errors: true
+      changed_when: false
+
+    - name: Install Claude desktop from the official apt repository
+      when: claude_desktop_installed.rc != 0
+      block:
+        - name: Install dependencies for Claude desktop
+          apt:
+            name:
+              - gnupg
+            state: present
+          become: true
+
+        - name: Create temporary directory for the Claude desktop signing key
+          tempfile:
+            state: directory
+            suffix: claude-desktop
+          register: claude_desktop_temp_dir
+
+        - name: Download Claude desktop signing key
+          get_url:
+            url: "{{ claude_desktop_key_url }}"
+            dest: "{{ claude_desktop_temp_dir.path }}/key.asc"
+            mode: "0644"
+
+        - name: Read the fingerprints of the downloaded signing key
+          command: >-
+            gpg --show-keys --with-colons
+            {{ claude_desktop_temp_dir.path }}/key.asc
+          register: claude_desktop_key_info
+          changed_when: false
+
+        - name: Verify the signing key fingerprint
+          assert:
+            that:
+              - >-
+                ('fpr:::::::::' + claude_desktop_key_fingerprint + ':')
+                in claude_desktop_key_info.stdout_lines
+            fail_msg: >-
+              The key at {{ claude_desktop_key_url }} does not have the
+              fingerprint {{ claude_desktop_key_fingerprint }}.
+
+        - name: Install Claude desktop signing key to keyrings
+          copy:
+            src: "{{ claude_desktop_temp_dir.path }}/key.asc"
+            dest: "{{ claude_desktop_keyring_path }}"
+            remote_src: true
+            mode: "0644"
+          become: true
+
+        - name: Write Claude desktop repository file with signed-by
+          copy:
+            dest: /etc/apt/sources.list.d/claude-desktop.list
+            # The folded scalar keeps the repository definition on one line in the file.
+            content: >
+              deb [arch=amd64,arm64 signed-by={{ claude_desktop_keyring_path }}]
+              {{ claude_desktop_repository_url }} stable main
+            mode: "0644"
+          become: true
+          register: claude_desktop_repository
+
+        - name: Update apt cache
+          apt:
+            update_cache: true
+          become: true
+          when: claude_desktop_repository.changed
+
+        - name: Install Claude desktop
+          apt:
+            name: claude-desktop
+            state: present
+          become: true
+
+        - name: Clean up temporary directory
+          file:
+            path: "{{ claude_desktop_temp_dir.path }}"
+            state: absent
