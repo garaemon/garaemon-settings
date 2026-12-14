@@ -27,3 +27,21 @@ updates:
           - "*"
     commit-message:
       prefix: build(deps)
+
+  # Covers the dev dependency group of the root pyproject.toml and rewrites
+  # uv.lock with it. The ansible-lint pin in scripts/lint.py stays manual,
+  # because uvx fetches it outside uv.lock.
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    # The same 7-day cooldown as github-actions, for the same reason.
+    cooldown:
+      default-days: 7
+    groups:
+      python-dev-tools:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: build(deps)
