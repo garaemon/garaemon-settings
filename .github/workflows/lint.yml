@@ -69,12 +69,16 @@ jobs:
               - '**/*.yml'
               - '**/*.yaml'
               - '.yamllint.yaml'
+              - 'pyproject.toml'
+              - 'uv.lock'
               - 'scripts/lint.py'
               - '.github/workflows/lint.yml'
             python:
               - '**/*.py'
               - 'ruff.toml'
               - 'pyrightconfig.json'
+              - 'pyproject.toml'
+              - 'uv.lock'
               - 'scripts/lint.py'
               - '.github/workflows/lint.yml'
             ansible:

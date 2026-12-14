@@ -1,0 +1,21 @@
+# Pins the Python development tools of the whole monorepo. uv.lock records
+# every transitive dependency with hashes, so scripts/lint.py and the test
+# workflows run the same versions everywhere.
+[project]
+name = "garaemon-settings"
+version = "0.0.0"
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pyright==1.1.414",
+    "pytest==9.2.0",
+    "ruff==0.17.6",
+    "yamllint==1.38.0",
+]
+
+[tool.uv]
+# The repository holds no importable package, so uv installs the dev group
+# only and never builds the project itself.
+package = false
