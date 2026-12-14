@@ -5,10 +5,28 @@
       - dict
       - dictfmt
   become: true
+
+- name: Check whether the Eijiro index is installed
+  stat:
+    path: "{{ dictd_eijiro_index_path }}"
+  register: dictd_eijiro_index
+
+- name: Check whether the Eijiro data is installed
+  stat:
+    path: "{{ dictd_eijiro_data_path }}"
+  register: dictd_eijiro_data
+
+# dictd exits right after it forks when a configured database file is
+# missing, so list the Eijiro database only where both of its files exist.
+- name: Decide whether to serve the Eijiro dictionary
+  set_fact:
+    dictd_eijiro_installed: "{{ dictd_eijiro_index.stat.exists and dictd_eijiro_data.stat.exists }}"
+
 - name: Install dictd.conf
-  copy:
-    src: dictd.conf
+  template:
+    src: dictd.conf.j2
     dest: /etc/dictd/dictd.conf
+    mode: "0644"
   become: true
 
 - name: Check if systemd is running
