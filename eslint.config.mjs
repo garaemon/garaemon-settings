@@ -22,6 +22,9 @@ export default [
       sourceType: "script",
       globals: globals.browser,
     },
+    // The templates start each <script> body at column 0, not one level
+    // deeper than the tag, so the indent rule measures from column 0.
+    settings: { "html/indent": "0" },
   },
   {
     plugins: { "@stylistic": stylistic },
@@ -31,6 +34,8 @@ export default [
       // A block such as `if (done) { return; }` hides its body on the line of
       // its condition, so every block body goes on lines of its own.
       "@stylistic/brace-style": ["error", "1tbs", { allowSingleLine: false }],
+      "@stylistic/indent": ["error", 2, { flatTernaryExpressions: true }],
+      "@stylistic/no-trailing-spaces": "error",
     },
   },
 ];
