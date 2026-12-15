@@ -1,4 +1,5 @@
 import js from "@eslint/js";
+import stylistic from "@stylistic/eslint-plugin";
 import html from "eslint-plugin-html";
 import globals from "globals";
 
@@ -23,9 +24,13 @@ export default [
     },
   },
   {
+    plugins: { "@stylistic": stylistic },
     rules: {
       "no-var": "error",
       "prefer-const": "error",
+      // A block such as `if (done) { return; }` hides its body on the line of
+      // its condition, so every block body goes on lines of its own.
+      "@stylistic/brace-style": ["error", "1tbs", { allowSingleLine: false }],
     },
   },
 ];
