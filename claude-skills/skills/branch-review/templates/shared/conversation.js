@@ -8,7 +8,9 @@
 function postJson(path, payload) {
   return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
     .then((response) => response.json().catch(() => ({})).then((body) => {
-      if (response.ok) { return body; }
+      if (response.ok) {
+        return body;
+      }
       const refusal = new Error(body.error || "HTTP " + response.status);
       refusal.isRefused = true;
       throw refusal;
