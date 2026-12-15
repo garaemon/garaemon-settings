@@ -1861,8 +1861,6 @@ function updateSendButtons() {
   findById("review-finish").disabled = !server.isAlive;
 }
 
-// Rejects with isRefused set when the server answered with an error status;
-// only a request that never got an answer means the server is gone.
 // Shows a refusal next to the control that sent the request and keeps
 // Ask and Review usable; a failed connection turns them off.
 function handlePostFailure(error, stateElement) {
