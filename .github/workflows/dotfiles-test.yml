@@ -7,25 +7,48 @@ on:
       - 'dotfiles/**'
       - 'claude-skills/**'
       - '.github/workflows/dotfiles-test.yml'
+      - 'pyproject.toml'
+      - 'uv.lock'
+  # No paths filter on pull requests: the workflow always starts, so a
+  # required "Pytest" check never stays pending. The changes job skips Pytest
+  # when nothing it covers changed, which GitHub reports as a pass (the same
+  # pattern as lint.yml).
   pull_request:
     branches: [main]
-    paths:
-      - 'dotfiles/**'
-      - 'claude-skills/**'
-      - '.github/workflows/dotfiles-test.yml'
 
 jobs:
+  changes:
+    name: Detect dotfiles changes
+    runs-on: ubuntu-slim
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      dotfiles: ${{ steps.filter.outputs.dotfiles }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            dotfiles:
+              - 'dotfiles/**'
+              - 'claude-skills/**'
+              - '.github/workflows/dotfiles-test.yml'
+              - 'pyproject.toml'
+              - 'uv.lock'
+
   pytest:
     name: Pytest
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.dotfiles == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: dotfiles
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.x"
+      - uses: astral-sh/setup-uv@v7
       - name: Install zsh
         run: sudo apt-get update && sudo apt-get install -y zsh
       # test_modify_claude_settings.py renders the settings.json template
@@ -34,7 +57,6 @@ jobs:
         run: |
           bash -c 'source ./install.sh && install_chezmoi'
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
-      - name: Install pytest
-        run: pip install pytest
+      # pyproject.toml and uv.lock at the repository root pin pytest.
       - name: Run tests
-        run: python -m pytest tests/ -v
+        run: uv run --locked pytest tests/ -v

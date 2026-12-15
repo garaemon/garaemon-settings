@@ -710,7 +710,9 @@ function readIdeaName(pointId) {
 // A selection names one idea; resolving it lists the excerpts, steps and
 // files that show the idea's code.
 function resolveFocus(selection) {
-  if (!selection) { return NO_FOCUS; }
+  if (!selection) {
+    return NO_FOCUS;
+  }
   const excerpts = listExcerpts().filter((excerpt) => splitWords(excerpt.getAttribute("data-points")).indexOf(selection.id) >= 0);
   return {
     points: [selection.id],
@@ -724,7 +726,11 @@ function markCurrentIdea(pinned) {
   listAll("#idea-list .idea-row").forEach((row) => {
     const isCurrent = Boolean(pinned) && pinned.id === row.getAttribute("data-point");
     row.classList.toggle("is-current", isCurrent);
-    if (isCurrent) { row.setAttribute("aria-current", "true"); } else { row.removeAttribute("aria-current"); }
+    if (isCurrent) {
+      row.setAttribute("aria-current", "true");
+    } else {
+      row.removeAttribute("aria-current");
+    }
   });
 }
 
@@ -757,12 +763,18 @@ function showDetailTitle(kindText, nameText, lineText, fullText) {
   titleElement.textContent = "";
   titleElement.title = fullText || "";
   appendTitlePart(titleElement, "kind", kindText);
-  if (nameText) { appendTitlePart(titleElement, "name", nameText); }
-  if (lineText) { appendTitlePart(titleElement, "line-no", lineText); }
+  if (nameText) {
+    appendTitlePart(titleElement, "name", nameText);
+  }
+  if (lineText) {
+    appendTitlePart(titleElement, "line-no", lineText);
+  }
 }
 
 function describeSelectionTitle(selection) {
-  if (!selection) { return ["Overview", ""]; }
+  if (!selection) {
+    return ["Overview", ""];
+  }
   const name = readIdeaName(selection.id);
   return ["Idea " + name.key, name.title];
 }
@@ -782,23 +794,37 @@ function updateCloseButton() {
 // folded and where it was scrolled, per idea.
 function openExcerpts(selection, shown) {
   const key = buildSelectionKey(selection);
-  if (key === state.lastAppliedKey) { return; }
+  if (key === state.lastAppliedKey) {
+    return;
+  }
   state.lastAppliedKey = key;
   const memory = state.paneMemory;
   const shouldRestore = state.shouldRestorePane && memory && memory.key === key;
   state.shouldRestorePane = false;
-  shown.forEach((excerpt) => { excerpt.open = !shouldRestore || memory.closed.indexOf(excerpt.id) < 0; });
+  shown.forEach((excerpt) => {
+    excerpt.open = !shouldRestore || memory.closed.indexOf(excerpt.id) < 0;
+  });
   const top = shouldRestore ? memory.scrollTop : 0;
   findById("detail-body").scrollTop = top;
-  if (shouldRestore) { window.requestAnimationFrame(() => { findById("detail-body").scrollTop = top; }); }
+  if (shouldRestore) {
+    window.requestAnimationFrame(() => {
+      findById("detail-body").scrollTop = top;
+    });
+  }
 }
 
 function showExplainPane(selection, focus) {
-  if (!selection) { return; }
-  listAll(".detail-context").forEach((element) => { element.hidden = element.getAttribute("data-context") !== "point-" + selection.id; });
+  if (!selection) {
+    return;
+  }
+  listAll(".detail-context").forEach((element) => {
+    element.hidden = element.getAttribute("data-context") !== "point-" + selection.id;
+  });
   listAll("#step-list .step-section").forEach((section) => {
     const excerpts = listAll("details.excerpt", section);
-    excerpts.forEach((excerpt) => { excerpt.hidden = focus.excerpts.indexOf(excerpt.id) < 0; });
+    excerpts.forEach((excerpt) => {
+      excerpt.hidden = focus.excerpts.indexOf(excerpt.id) < 0;
+    });
     section.hidden = excerpts.every((excerpt) => excerpt.hidden);
     describeSharedStep(section, selection.id);
   });
@@ -836,7 +862,9 @@ function stepIdea(delta) {
   const ideas = listIdeaIds();
   const index = state.pinned ? ideas.indexOf(state.pinned.id) : -1;
   const target = index + delta;
-  if (target < 0) { return; }
+  if (target < 0) {
+    return;
+  }
   if (target >= ideas.length) {
     clearSelection();
     return;
@@ -868,7 +896,9 @@ function showSelection(selection) {
 
 // A cheap guard: the pane and the rail must name the pinned idea.
 function checkSelectionInvariant() {
-  if (state.mode !== "top-down") { return; }
+  if (state.mode !== "top-down") {
+    return;
+  }
   const expected = buildSelectionKey(state.pinned);
   const shownKey = findById("detail").getAttribute("data-selection") || "";
   const current = listAll("#idea-list .idea-row.is-current").map((row) => "point:" + row.getAttribute("data-point"));
@@ -889,7 +919,9 @@ function applyPinnedLayout() {
 function placeCodeControls() {
   const controls = findById("code-controls");
   const home = state.mode === "top-down" ? findById("pane-tools") : findById("difflist-head");
-  if (controls.parentElement !== home) { home.appendChild(controls); }
+  if (controls.parentElement !== home) {
+    home.appendChild(controls);
+  }
   findById("pane-tools").hidden = state.mode !== "top-down" && !isLive;
 }
 
@@ -901,7 +933,9 @@ function pinSelection(selection, isFromKeyboard, origin) {
   lightLinked("");
   applyPinnedLayout();
   showSelection(state.pinned);
-  if (state.pinned && isFromKeyboard) { findById("detail-body").focus({ preventScroll: true }); }
+  if (state.pinned && isFromKeyboard) {
+    findById("detail-body").focus({ preventScroll: true });
+  }
 }
 
 function clearSelection() {
@@ -933,40 +967,60 @@ const hover = { points: [], revertTimer: 0, frame: 0, render: null };
 function recordPointer(x, y) {
   const now = performance.now();
   hover.points.push({ x: x, y: y, t: now });
-  while (hover.points.length > 2 && now - hover.points[0].t > AIM_WINDOW_MS) { hover.points.shift(); }
+  while (hover.points.length > 2 && now - hover.points[0].t > AIM_WINDOW_MS) {
+    hover.points.shift();
+  }
 }
 
 function rayHitsRange(fromValue, toValue, delta, otherFrom, otherDelta, low, high) {
-  if (delta === 0 || Math.sign(delta) !== Math.sign(toValue - fromValue)) { return false; }
+  if (delta === 0 || Math.sign(delta) !== Math.sign(toValue - fromValue)) {
+    return false;
+  }
   const along = (toValue - fromValue) / delta;
   const hit = otherFrom + otherDelta * along;
   return hit >= low - AIM_MARGIN_PX && hit <= high + AIM_MARGIN_PX;
 }
 
 function isAimingAtPane() {
-  if (!state.shownRow || hover.points.length < 2) { return false; }
+  if (!state.shownRow || hover.points.length < 2) {
+    return false;
+  }
   const first = hover.points[0];
   const last = hover.points[hover.points.length - 1];
   const dx = last.x - first.x;
   const dy = last.y - first.y;
   const elapsed = Math.max(8, Math.min(50, last.t - first.t));
-  if (Math.hypot(dx, dy) / elapsed < TRAVEL_SPEED) { return false; }
+  if (Math.hypot(dx, dy) / elapsed < TRAVEL_SPEED) {
+    return false;
+  }
   const pane = findById("detail").getBoundingClientRect();
-  if (pane.width === 0 || pane.height === 0) { return false; }
-  if (last.x < pane.left && rayHitsRange(last.x, pane.left, dx, last.y, dy, pane.top, pane.bottom)) { return true; }
-  if (last.x > pane.right && rayHitsRange(last.x, pane.right, dx, last.y, dy, pane.top, pane.bottom)) { return true; }
-  if (last.y < pane.top && rayHitsRange(last.y, pane.top, dy, last.x, dx, pane.left, pane.right)) { return true; }
+  if (pane.width === 0 || pane.height === 0) {
+    return false;
+  }
+  if (last.x < pane.left && rayHitsRange(last.x, pane.left, dx, last.y, dy, pane.top, pane.bottom)) {
+    return true;
+  }
+  if (last.x > pane.right && rayHitsRange(last.x, pane.right, dx, last.y, dy, pane.top, pane.bottom)) {
+    return true;
+  }
+  if (last.y < pane.top && rayHitsRange(last.y, pane.top, dy, last.x, dx, pane.left, pane.right)) {
+    return true;
+  }
   return last.y > pane.bottom && rayHitsRange(last.y, pane.bottom, dy, last.x, dx, pane.left, pane.right);
 }
 
 function scheduleHoverRender(action) {
   hover.render = action;
-  if (hover.frame) { return; }
+  if (hover.frame) {
+    return;
+  }
   hover.frame = window.requestAnimationFrame(() => {
     hover.frame = 0;
     const next = hover.render;
     hover.render = null;
-    if (next) { next(); }
+    if (next) {
+      next();
+    }
   });
 }
 
@@ -981,33 +1035,55 @@ function cancelHover() {
 }
 
 function handleTopDownPointer(target) {
-  if (state.pinned) { return; }
+  if (state.pinned) {
+    return;
+  }
   const selection = readSelectable(target);
   const pointId = selection ? selection.id : "";
-  if (pointId !== state.litPoint) { scheduleHoverRender(() => lightLinked(pointId)); }
+  if (pointId !== state.litPoint) {
+    scheduleHoverRender(() => lightLinked(pointId));
+  }
 }
 
 function handleBottomUpPointer(target) {
-  if (target.closest("#detail, dialog")) { cancelHover(); return; }
-  if (isAimingAtPane()) { window.clearTimeout(hover.revertTimer); return; }
+  if (target.closest("#detail, dialog")) {
+    cancelHover(); return;
+  }
+  if (isAimingAtPane()) {
+    window.clearTimeout(hover.revertTimer); return;
+  }
   const row = target.closest("#difflist .line");
   if (isCodeRow(row)) {
     window.clearTimeout(hover.revertTimer);
-    if (row !== state.shownRow) { scheduleHoverRender(() => showChain(row)); }
+    if (row !== state.shownRow) {
+      scheduleHoverRender(() => showChain(row));
+    }
     return;
   }
-  if (state.pinnedRow && state.shownRow !== state.pinnedRow) { scheduleRevert(() => showChain(state.pinnedRow)); }
+  if (state.pinnedRow && state.shownRow !== state.pinnedRow) {
+    scheduleRevert(() => showChain(state.pinnedRow));
+  }
 }
 
 function handlePointerMove(event) {
-  if (event.pointerType === "touch") { return; }
+  if (event.pointerType === "touch") {
+    return;
+  }
   // Scrolling under a still pointer makes the browser report moves at the
   // same coordinates; only a real move may change the preview.
   const last = hover.points[hover.points.length - 1];
-  if (last && event.clientX === last.x && event.clientY === last.y) { return; }
+  if (last && event.clientX === last.x && event.clientY === last.y) {
+    return;
+  }
   recordPointer(event.clientX, event.clientY);
-  if (document.querySelector("dialog[open]")) { return; }
-  if (state.mode === "top-down") { handleTopDownPointer(event.target); } else { handleBottomUpPointer(event.target); }
+  if (document.querySelector("dialog[open]")) {
+    return;
+  }
+  if (state.mode === "top-down") {
+    handleTopDownPointer(event.target);
+  } else {
+    handleBottomUpPointer(event.target);
+  }
 }
 
 function handleSelectableClick(event) {
@@ -1018,19 +1094,29 @@ function handleSelectableClick(event) {
     return true;
   }
   const selection = readSelectable(event.target);
-  if (!selection || state.mode !== "top-down") { return false; }
+  if (!selection || state.mode !== "top-down") {
+    return false;
+  }
   cancelHover();
   const isFromKeyboard = event.detail === 0;
-  if (event.target.closest("#diagram-dialog")) { findById("diagram-dialog").close(); }
+  if (event.target.closest("#diagram-dialog")) {
+    findById("diagram-dialog").close();
+  }
   const origin = state.pinOrigin || (isFromKeyboard ? event.target.closest("[tabindex], button") : null);
   pinSelection(selection, isFromKeyboard, origin);
   return true;
 }
 
 function handleReadingClick(event) {
-  if (event.target.closest("#start-reading")) { pinSelection({ kind: "point", id: listIdeaIds()[0] }, event.detail === 0, event.target.closest("button")); return true; }
-  if (event.target.closest("#prev-idea")) { stepIdea(-1); return true; }
-  if (event.target.closest("#next-idea, #next-idea-end")) { stepIdea(1); return true; }
+  if (event.target.closest("#start-reading")) {
+    pinSelection({ kind: "point", id: listIdeaIds()[0] }, event.detail === 0, event.target.closest("button")); return true;
+  }
+  if (event.target.closest("#prev-idea")) {
+    stepIdea(-1); return true;
+  }
+  if (event.target.closest("#next-idea, #next-idea-end")) {
+    stepIdea(1); return true;
+  }
   if (event.target.closest(".browse-all")) {
     event.preventDefault();
     switchMode("bottom-up", { shouldPush: true });
@@ -1064,7 +1150,9 @@ function findRowByLine(root, line, isOldLine) {
   const lines = shown.slice().sort((first, second) => Number(second.matches(preferred)) - Number(first.matches(preferred)));
   const key = isOldLine ? "oldLine" : "newLine";
   const exact = lines.filter((row) => readRowLines(row)[key] === String(line))[0];
-  if (exact || isOldLine) { return exact || null; }
+  if (exact || isOldLine) {
+    return exact || null;
+  }
   return shown.filter((row) => Number(readRowLines(row).newLine) >= Number(line))[0] || null;
 }
 
@@ -1081,14 +1169,18 @@ function setHunkOpen(toggleBody, isOpen) {
 
 function revealRow(row) {
   const body = row.closest("tbody.hunk.is-unexplained");
-  if (body && body.hidden) { setHunkOpen(body.previousElementSibling, true); }
+  if (body && body.hidden) {
+    setHunkOpen(body.previousElementSibling, true);
+  }
 }
 
 // Remembers which excerpts the reader folded and where the pane was
 // scrolled, so a trip to the full diff, a mode switch or a reload comes back
 // to the place.
 function rememberPane() {
-  if (state.mode !== "top-down" || !state.pinned) { return; }
+  if (state.mode !== "top-down" || !state.pinned) {
+    return;
+  }
   state.paneMemory = {
     key: buildSelectionKey(state.pinned),
     closed: listShownExcerpts().filter((excerpt) => !excerpt.open).map((excerpt) => excerpt.id),
@@ -1099,7 +1191,9 @@ function rememberPane() {
 function showDiffBack() {
   const back = findById("diff-back");
   back.hidden = !state.returnTo;
-  if (state.returnTo) { findById("diff-back-button").textContent = "\u2190 Back to " + state.returnTo; }
+  if (state.returnTo) {
+    findById("diff-back-button").textContent = "\u2190 Back to " + state.returnTo;
+  }
 }
 
 function returnFromFullDiff() {
@@ -1111,7 +1205,9 @@ function returnFromFullDiff() {
 
 function openInFullDiff(path, line, isOldLine) {
   const section = findFileSection(path);
-  if (!section) { return; }
+  if (!section) {
+    return;
+  }
   if (state.mode === "top-down" && state.pinned) {
     rememberPane();
     state.returnTo = describeSelectionTitle(state.pinned).join(" \u00b7 ");
@@ -1145,8 +1241,12 @@ function describeRow(row) {
 }
 
 function showChainCards(steps, points) {
-  listAll(".chain-step").forEach((card) => { card.hidden = steps.indexOf(card.getAttribute("data-step")) < 0; });
-  listAll(".chain-point").forEach((card) => { card.hidden = points.indexOf(card.getAttribute("data-point")) < 0; });
+  listAll(".chain-step").forEach((card) => {
+    card.hidden = steps.indexOf(card.getAttribute("data-step")) < 0;
+  });
+  listAll(".chain-point").forEach((card) => {
+    card.hidden = points.indexOf(card.getAttribute("data-point")) < 0;
+  });
   findById("chain-steps-label").hidden = steps.length === 0;
   findById("chain-points-label").hidden = points.length === 0;
   lightPage({ points: points, steps: steps, excerpts: [], files: [] });
@@ -1166,7 +1266,9 @@ function showChainHead(row) {
 }
 
 function showChain(row) {
-  if (state.mode === "top-down") { return; }
+  if (state.mode === "top-down") {
+    return;
+  }
   state.shownRow = row;
   showChainHead(row);
   listAll("#difflist .line.same-step, #difflist .line.hovered").forEach((other) => other.classList.remove("same-step", "hovered"));
@@ -1178,7 +1280,9 @@ function showChain(row) {
   findById("chain-empty").hidden = Boolean(row);
   findById("chain").hidden = !row;
   showChainCards(steps, points);
-  if (!row) { return; }
+  if (!row) {
+    return;
+  }
   row.classList.add("hovered");
   notes.appendChild(cloneNotes(row));
   listAll("#difflist .line[data-steps]").forEach((other) => {
@@ -1187,7 +1291,9 @@ function showChain(row) {
 }
 
 function keepRowAboveSheet(row) {
-  if (wideLayout.matches) { return; }
+  if (wideLayout.matches) {
+    return;
+  }
   const box = row.getBoundingClientRect();
   const sheetTop = window.innerHeight * 0.32;
   const topbar = findById("topbar").offsetHeight;
@@ -1197,15 +1303,21 @@ function keepRowAboveSheet(row) {
 }
 
 function pinRow(row, shouldKeep) {
-  if (state.pinnedRow) { state.pinnedRow.classList.remove("pinned"); }
+  if (state.pinnedRow) {
+    state.pinnedRow.classList.remove("pinned");
+  }
   state.pinnedRow = shouldKeep || row !== state.pinnedRow ? row : null;
-  if (state.pinnedRow) { state.pinnedRow.classList.add("pinned"); }
+  if (state.pinnedRow) {
+    state.pinnedRow.classList.add("pinned");
+  }
   document.body.classList.toggle("sheet-open", Boolean(state.pinnedRow) && !wideLayout.matches);
   showChain(state.pinnedRow || row);
   applyPinnedLayout();
   describeAskContext();
   describeReviewTarget();
-  if (state.pinnedRow) { keepRowAboveSheet(state.pinnedRow); }
+  if (state.pinnedRow) {
+    keepRowAboveSheet(state.pinnedRow);
+  }
 }
 
 function handleDiffClick(event) {
@@ -1226,9 +1338,13 @@ function handleDiffClick(event) {
     return true;
   }
   const row = event.target.closest("#difflist .line");
-  if (!isCodeRow(row)) { return false; }
+  if (!isCodeRow(row)) {
+    return false;
+  }
   pinRow(row);
-  if (state.pinnedRow && state.mode === "review") { findById("review-text").focus({ preventScroll: true }); }
+  if (state.pinnedRow && state.mode === "review") {
+    findById("review-text").focus({ preventScroll: true });
+  }
   return true;
 }
 
@@ -1318,7 +1434,9 @@ function fitFlowchart() {
     return;
   }
   svg.style.width = Number(svg.getAttribute("width")) * MAX_FLOW_SCALE + "px";
-  if (flow.offsetParent === null) { return; }
+  if (flow.offsetParent === null) {
+    return;
+  }
   const scale = svg.getBoundingClientRect().width / Number(svg.getAttribute("width"));
   const isThumb = scale * FLOW_FONT_PX < MIN_READABLE_PX;
   flow.classList.toggle("is-thumb", isThumb);
@@ -1327,7 +1445,9 @@ function fitFlowchart() {
 
 function openDiagramDialog() {
   const figure = findById("flow").querySelector(".diagram");
-  if (!figure) { return; }
+  if (!figure) {
+    return;
+  }
   const copy = figure.cloneNode(true);
   copy.querySelector("svg").setAttribute("style", "");
   findById("diagram-dialog-slot").textContent = "";
@@ -1342,12 +1462,18 @@ const VIEW_KEY = "walkthrough:diff-view";
 const codeView = { preference: readViewPreference() };
 
 function readViewPreference() {
-  try { return window.localStorage.getItem(VIEW_KEY) === "unified" ? "unified" : "split"; } catch { return "split"; }
+  try {
+    return window.localStorage.getItem(VIEW_KEY) === "unified" ? "unified" : "split";
+  } catch {
+    return "split";
+  }
 }
 
 function chooseCodeView(view) {
   codeView.preference = view === "unified" ? "unified" : "split";
-  try { window.localStorage.setItem(VIEW_KEY, codeView.preference); } catch { /* Storage can be off; the choice then lasts one visit. */ }
+  try {
+    window.localStorage.setItem(VIEW_KEY, codeView.preference);
+  } catch { /* Storage can be off; the choice then lasts one visit. */ }
   applyCodeViews();
 }
 
@@ -1356,10 +1482,14 @@ function applyCodeViews() {
   ["difflist", "explain-pane"].forEach((id) => {
     const container = findById(id);
     const width = container.clientWidth;
-    if (width === 0) { return; }
+    if (width === 0) {
+      return;
+    }
     const isSplit = codeView.preference === "split" && wideLayout.matches && width >= MIN_SPLIT_WIDTH;
     isNarrowed = isNarrowed || (codeView.preference === "split" && !isSplit);
-    if (container.classList.contains("split-on") !== isSplit) { switchContainerView(container, isSplit); }
+    if (container.classList.contains("split-on") !== isSplit) {
+      switchContainerView(container, isSplit);
+    }
   });
   listAll(".view-toggle button").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.getAttribute("data-view") === codeView.preference));
@@ -1381,10 +1511,14 @@ function switchContainerView(container, isSplit) {
     state.pinnedRow = match;
     if (match) {
       match.classList.add("pinned");
-      if (state.mode !== "top-down") { showChain(match); }
+      if (state.mode !== "top-down") {
+        showChain(match);
+      }
     }
   }
-  if (isLive && container.id === "difflist") { markCommentedRows(server.messages); }
+  if (isLive && container.id === "difflist") {
+    markCommentedRows(server.messages);
+  }
 }
 
 // Each mode keeps its own selection and scroll position, and every mode
@@ -1395,7 +1529,9 @@ function switchMode(mode, options) {
   const settings = options || {};
   const isAllowed = modes.indexOf(mode) >= 0 && (mode !== "review" || isLive);
   const chosen = isAllowed ? mode : modes[0];
-  if (chosen === state.mode) { return; }
+  if (chosen === state.mode) {
+    return;
+  }
   state.scrollByMode[state.mode] = window.scrollY;
   rememberPane();
   // A hover scheduled in the old mode must not fire into the new one.
@@ -1412,7 +1548,9 @@ function switchMode(mode, options) {
   }
   hidePopover();
   carrySelection(chosen);
-  if (!settings.shouldKeepScroll) { window.scrollTo(0, state.scrollByMode[chosen] || 0); }
+  if (!settings.shouldKeepScroll) {
+    window.scrollTo(0, state.scrollByMode[chosen] || 0);
+  }
   measureTopbar();
 }
 
@@ -1441,7 +1579,9 @@ function saveState() {
     scrollY: window.scrollY,
     row: row ? { path: row.closest("section.file").getAttribute("data-path"), line: readRowLines(row).newLine, oldLine: readRowLines(row).oldLine } : null,
   };
-  try { window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(record)); } catch { /* Storage can be off; pins then last one visit. */ }
+  try {
+    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(record));
+  } catch { /* Storage can be off; pins then last one visit. */ }
 }
 
 // A record from an older render of the page is ignored, so a re-rendered
@@ -1450,13 +1590,17 @@ function readSavedState() {
   try {
     const record = JSON.parse(window.sessionStorage.getItem(STORAGE_KEY) || "null");
     return record && record.version === document.body.getAttribute("data-generated") ? record : null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 function restoreRow(record) {
   const section = findFileSection(record.row.path);
   const row = section ? findRowByLine(section, record.row.line || record.row.oldLine, !record.row.line) : null;
-  if (!row) { return; }
+  if (!row) {
+    return;
+  }
   expandFile(section);
   revealRow(row);
   if (state.mode !== "top-down") {
@@ -1468,15 +1612,21 @@ function restoreRow(record) {
 }
 
 function restoreState(record) {
-  if (!record || (!record.pinned && !record.row)) { return; }
-  if (record.row) { restoreRow(record); }
+  if (!record || (!record.pinned && !record.row)) {
+    return;
+  }
+  if (record.row) {
+    restoreRow(record);
+  }
   state.paneMemory = record.paneMemory && record.paneMemory.closed ? record.paneMemory : null;
   const pinned = record.pinned && record.pinned.kind === "point" && listIdeaIds().indexOf(record.pinned.id) >= 0 ? record.pinned : null;
   if (pinned && state.mode === "top-down") {
     state.shouldRestorePane = true;
     pinSelection(pinned);
     findById("restore-note").hidden = false;
-    window.setTimeout(() => { findById("restore-note").hidden = true; }, 6000);
+    window.setTimeout(() => {
+      findById("restore-note").hidden = true;
+    }, 6000);
   } else if (pinned) {
     state.pinned = pinned;
   }
@@ -1486,7 +1636,9 @@ function restoreState(record) {
 function handleTabKey(event) {
   const tabs = listAll(".tabs button").filter((button) => button.offsetParent !== null);
   const index = tabs.indexOf(event.target);
-  if (index < 0 || (event.key !== "ArrowRight" && event.key !== "ArrowLeft")) { return; }
+  if (index < 0 || (event.key !== "ArrowRight" && event.key !== "ArrowLeft")) {
+    return;
+  }
   event.preventDefault();
   const next = tabs[(index + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
   next.focus();
@@ -1495,14 +1647,22 @@ function handleTabKey(event) {
 
 function handleEscape() {
   hidePopover();
-  if (findById("ask").hidden === false && document.activeElement && document.activeElement.closest("#ask")) { setAskOpen(false); return; }
-  if (state.mode === "top-down") { clearSelection(); } else { pinRow(null); }
+  if (findById("ask").hidden === false && document.activeElement && document.activeElement.closest("#ask")) {
+    setAskOpen(false); return;
+  }
+  if (state.mode === "top-down") {
+    clearSelection();
+  } else {
+    pinRow(null);
+  }
   document.body.classList.remove("sheet-open");
   updateCloseButton();
 }
 
 function handleKeydown(event) {
-  if (event.target.closest(".tabs")) { handleTabKey(event); return; }
+  if (event.target.closest(".tabs")) {
+    handleTabKey(event); return;
+  }
   if (event.key === "Escape" && !document.querySelector("dialog[open]") && !event.target.closest("textarea")) {
     handleEscape();
     return;
@@ -1523,9 +1683,15 @@ function handleKeydown(event) {
 // j and k walk the ideas in the overview, like next and previous item in
 // a mail reader; the arrow keys stay with lines and scrolling.
 function isIdeaKey(event) {
-  if (event.key !== "j" && event.key !== "k") { return false; }
-  if (event.ctrlKey || event.metaKey || event.altKey || state.mode !== "top-down") { return false; }
-  if (document.querySelector("dialog[open]") || event.target.closest("textarea, input, select, [contenteditable]")) { return false; }
+  if (event.key !== "j" && event.key !== "k") {
+    return false;
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey || state.mode !== "top-down") {
+    return false;
+  }
+  if (document.querySelector("dialog[open]") || event.target.closest("textarea, input, select, [contenteditable]")) {
+    return false;
+  }
   return Boolean(state.pinned) || event.key === "j";
 }
 
@@ -1550,15 +1716,21 @@ function moveRowFocus(event) {
   const side = row.classList.contains("old") ? ".old" : row.classList.contains("new") ? ".new" : "";
   const rows = listAll(".line" + side, row.closest("table")).filter((candidate) => candidate.offsetParent !== null);
   const next = rows[rows.indexOf(row) + (event.key === "ArrowDown" ? 1 : -1)];
-  if (!next) { return; }
+  if (!next) {
+    return;
+  }
   event.preventDefault();
-  if (!next.hasAttribute("tabindex")) { next.setAttribute("tabindex", "-1"); }
+  if (!next.hasAttribute("tabindex")) {
+    next.setAttribute("tabindex", "-1");
+  }
   next.focus();
 }
 
 function handleFocusIn(event) {
   const target = event.target;
-  if (!target.closest) { return; }
+  if (!target.closest) {
+    return;
+  }
   if (state.mode === "top-down") {
     if (target.matches("#explain-pane .line.has-note")) {
       showPopover(target);
@@ -1572,34 +1744,62 @@ function handleFocusIn(event) {
 }
 
 function handleFocusOut(event) {
-  if (event.target.matches && event.target.matches("#explain-pane .line.has-note")) { hidePopover(); }
+  if (event.target.matches && event.target.matches("#explain-pane .line.has-note")) {
+    hidePopover();
+  }
 }
 
 function handleClick(event) {
-  if (event.target.closest("[data-close]")) { event.target.closest("dialog").close(); return; }
-  if (event.target.closest(".thumb")) { openLightbox(event.target.closest(".thumb")); return; }
+  if (event.target.closest("[data-close]")) {
+    event.target.closest("dialog").close(); return;
+  }
+  if (event.target.closest(".thumb")) {
+    openLightbox(event.target.closest(".thumb")); return;
+  }
   const tab = event.target.closest(".tabs button");
   if (tab) {
     const mode = tab.getAttribute("data-mode");
     // The Overview tab also leads back from an idea to the overview.
-    if (mode === "top-down" && state.mode === "top-down" && state.pinned) { clearSelection(); return; }
+    if (mode === "top-down" && state.mode === "top-down" && state.pinned) {
+      clearSelection(); return;
+    }
     switchMode(mode, { shouldPush: true });
     return;
   }
-  if (event.target.closest("#detail-close")) { handleEscape(); return; }
-  if (event.target.closest(".view-toggle button")) { chooseCodeView(event.target.closest("button").getAttribute("data-view")); return; }
-  if (event.target.closest("#diff-back-button")) { returnFromFullDiff(); return; }
-  if (event.target.closest("#flow.is-thumb .diagram")) { openDiagramDialog(); return; }
-  if (handleReadingClick(event) || handleSelectableClick(event)) { return; }
-  if (state.mode !== "top-down" && handleDiffClick(event)) { return; }
+  if (event.target.closest("#detail-close")) {
+    handleEscape(); return;
+  }
+  if (event.target.closest(".view-toggle button")) {
+    chooseCodeView(event.target.closest("button").getAttribute("data-view")); return;
+  }
+  if (event.target.closest("#diff-back-button")) {
+    returnFromFullDiff(); return;
+  }
+  if (event.target.closest("#flow.is-thumb .diagram")) {
+    openDiagramDialog(); return;
+  }
+  if (handleReadingClick(event) || handleSelectableClick(event)) {
+    return;
+  }
+  if (state.mode !== "top-down" && handleDiffClick(event)) {
+    return;
+  }
   const noteRow = event.target.closest("#explain-pane .line.has-note");
-  if (noteRow) { toggleNote(noteRow); }
+  if (noteRow) {
+    toggleNote(noteRow);
+  }
 }
 
 function handleMouseOver(event) {
-  if (state.mode !== "top-down" || !event.target.closest) { return; }
+  if (state.mode !== "top-down" || !event.target.closest) {
+    return;
+  }
   const row = findUnpinnedNoteRow(event.target);
-  if (row) { showPopover(row); } else if (!event.target.closest("#popover")) { hidePopover(); }
+  if (row) {
+    showPopover(row);
+  } else if (!event.target.closest("#popover")) {
+    hidePopover();
+  }
 }
 
 // Typing: Ask and Review talk to the local server; a page opened from a
@@ -1611,7 +1811,9 @@ function readSelection() {
     return state.pinned ? { path: null, line: null, oldLine: null, step: null, point: state.pinned.id } : null;
   }
   const row = state.pinnedRow;
-  if (!row) { return null; }
+  if (!row) {
+    return null;
+  }
   const lines = readRowLines(row);
   const steps = splitWords(row.getAttribute("data-steps"));
   const points = splitWords(row.getAttribute("data-points"));
@@ -1625,13 +1827,21 @@ function readSelection() {
 }
 
 function describeTarget(target) {
-  if (!target) { return ""; }
+  if (!target) {
+    return "";
+  }
   const parts = [];
   const oldLine = target.old_line || target.oldLine;
-  if (target.path) { parts.push(target.path + (target.line ? ":" + target.line : oldLine ? " deleted line " + oldLine : "")); }
-  if (target.step) { parts.push("step " + target.step); }
+  if (target.path) {
+    parts.push(target.path + (target.line ? ":" + target.line : oldLine ? " deleted line " + oldLine : ""));
+  }
+  if (target.step) {
+    parts.push("step " + target.step);
+  }
   const idea = target.point && listIdeaIds().indexOf(target.point) >= 0 ? readIdeaName(target.point) : null;
-  if (idea) { parts.push("idea " + idea.key + ": " + idea.title); }
+  if (idea) {
+    parts.push("idea " + idea.key + ": " + idea.title);
+  }
   return parts.join(" / ");
 }
 
@@ -1667,7 +1877,9 @@ function handlePostFailure(error, stateElement) {
 function sendMessage(kind, textarea, stateElement) {
   const text = textarea.value.trim();
   const selection = readSelection() || {};
-  if (!text || !server.isAlive) { return; }
+  if (!text || !server.isAlive) {
+    return;
+  }
   postJson("/messages", {
     kind: kind, text: text, path: selection.path || null, line: selection.line || null,
     old_line: selection.oldLine || null, step: selection.step || null, point: selection.point || null,
@@ -1774,7 +1986,9 @@ function markCommentedRows(messages) {
   listAll("#difflist .line.commented").forEach((row) => row.classList.remove("commented"));
   listAll("#difflist tr.comment-row").forEach((row) => row.remove());
   messages.forEach((message) => {
-    if (message.kind !== "comment" || !message.path || !(message.line || message.old_line)) { return; }
+    if (message.kind !== "comment" || !message.path || !(message.line || message.old_line)) {
+      return;
+    }
     const section = findFileSection(message.path);
     const row = section ? findRowByLine(section, message.line || message.old_line, !message.line) : null;
     if (row) {
@@ -1805,18 +2019,30 @@ function showThread(messages) {
 
 function noteUnreadReplies(messages) {
   const replied = messages.filter((message) => message.kind === "question" && message.reply_html !== null).length;
-  if (server.seenReplies !== null && replied > server.seenReplies && findById("ask").hidden) { findById("ask-unread").hidden = false; }
+  if (server.seenReplies !== null && replied > server.seenReplies && findById("ask").hidden) {
+    findById("ask-unread").hidden = false;
+  }
   server.seenReplies = replied;
 }
 
 function refreshThread() {
-  if (!server.isAlive) { return; }
+  if (!server.isAlive) {
+    return;
+  }
   fetchThreadText().then((text) => {
-    if (text === null) { return; }
+    if (text === null) {
+      return;
+    }
     const thread = JSON.parse(text);
-    if (server.firstVersion === null) { server.firstVersion = thread.page_version; }
-    if (thread.page_version !== server.firstVersion && !server.isStaleDismissed) { findById("stale-banner").hidden = false; }
-    if (text === server.lastThreadText) { return; }
+    if (server.firstVersion === null) {
+      server.firstVersion = thread.page_version;
+    }
+    if (thread.page_version !== server.firstVersion && !server.isStaleDismissed) {
+      findById("stale-banner").hidden = false;
+    }
+    if (text === server.lastThreadText) {
+      return;
+    }
     server.lastThreadText = text;
     server.messages = thread.messages;
     noteUnreadReplies(thread.messages);
@@ -1825,13 +2051,17 @@ function refreshThread() {
 }
 
 function reportServerGone() {
-  if (!server.isAlive) { return; }
+  if (!server.isAlive) {
+    return;
+  }
   server.isAlive = false;
   window.clearInterval(server.pollTimer);
   const banner = findById("server-banner");
   banner.textContent = "The local server has stopped, so Ask and Review are off. Everything else on this page still works.";
   banner.hidden = false;
-  window.setTimeout(() => { banner.hidden = true; }, 8000);
+  window.setTimeout(() => {
+    banner.hidden = true;
+  }, 8000);
   findById("server-status").hidden = false;
   findById("ask-state").textContent = "The local server has stopped.";
   findById("review-state").textContent = "The local server has stopped.";
@@ -1853,7 +2083,9 @@ function describeAskSnippet() {
 
 function setAskOpen(isOpen) {
   const body = findById("detail-body");
-  if (isOpen && !document.body.classList.contains("ask-open")) { state.paneScrollBeforeAsk = body.scrollTop; }
+  if (isOpen && !document.body.classList.contains("ask-open")) {
+    state.paneScrollBeforeAsk = body.scrollTop;
+  }
   const snippet = findById("ask-snippet");
   snippet.textContent = isOpen ? describeAskSnippet() : "";
   snippet.hidden = !snippet.textContent;
@@ -1864,32 +2096,46 @@ function setAskOpen(isOpen) {
   if (isOpen) {
     findById("ask-unread").hidden = true;
     findById("ask-text").focus({ preventScroll: true });
-    if (!wideLayout.matches) { document.body.classList.add("sheet-open"); }
+    if (!wideLayout.matches) {
+      document.body.classList.add("sheet-open");
+    }
   } else if (typeof state.paneScrollBeforeAsk === "number") {
     const top = state.paneScrollBeforeAsk;
-    window.requestAnimationFrame(() => { body.scrollTop = top; });
+    window.requestAnimationFrame(() => {
+      body.scrollTop = top;
+    });
   }
 }
 
 function startTyping() {
   document.body.classList.add("live");
   const sendQuestion = () => sendMessage("question", findById("ask-text"), findById("ask-state"));
-  const addComment = () => { if (state.pinnedRow) { sendMessage("comment", findById("review-text"), findById("review-state")); } };
+  const addComment = () => {
+    if (state.pinnedRow) {
+      sendMessage("comment", findById("review-text"), findById("review-state"));
+    }
+  };
   findById("ask-send").addEventListener("click", sendQuestion);
   findById("review-add").addEventListener("click", addComment);
   findById("review-finish").addEventListener("click", requestFinish);
   findById("review-approve").addEventListener("click", finishReview);
-  findById("review-cancel").addEventListener("click", () => { findById("review-confirm").hidden = true; });
+  findById("review-cancel").addEventListener("click", () => {
+    findById("review-confirm").hidden = true;
+  });
   findById("pane-tab-ask").addEventListener("click", () => setAskOpen(true));
   findById("pane-tab-explain").addEventListener("click", () => setAskOpen(false));
   [["ask-text", sendQuestion], ["review-text", addComment]].forEach((pair) => {
     findById(pair[0]).addEventListener("input", updateSendButtons);
     findById(pair[0]).addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { pair[1](); }
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+        pair[1]();
+      }
     });
   });
   findById("stale-reload").addEventListener("click", () => window.location.reload());
-  findById("stale-dismiss").addEventListener("click", () => { server.isStaleDismissed = true; findById("stale-banner").hidden = true; });
+  findById("stale-dismiss").addEventListener("click", () => {
+    server.isStaleDismissed = true; findById("stale-banner").hidden = true;
+  });
   refreshThread();
   server.pollTimer = window.setInterval(refreshThread, 3000);
 }
@@ -1903,30 +2149,48 @@ function start() {
   document.addEventListener("focusin", handleFocusIn);
   document.addEventListener("focusout", handleFocusOut);
   document.addEventListener("mouseover", handleMouseOver);
-  document.documentElement.addEventListener("mouseleave", () => { if (state.mode === "top-down") { lightLinked(""); } });
+  document.documentElement.addEventListener("mouseleave", () => {
+    if (state.mode === "top-down") {
+      lightLinked("");
+    }
+  });
   findById("detail-body").addEventListener("scroll", hidePopover);
   findById("why-more").addEventListener("click", toggleMotivation);
   findById("diagram-open").addEventListener("click", openDiagramDialog);
   findById("wrap-toggle").addEventListener("change", (event) => document.body.classList.toggle("wrap-lines", event.target.checked));
-  window.addEventListener("resize", () => { fitMotivation(); fitFlowchart(); });
+  window.addEventListener("resize", () => {
+    fitMotivation(); fitFlowchart();
+  });
   new ResizeObserver(fitFlowchart).observe(findById("overview"));
   const viewObserver = new ResizeObserver(() => window.requestAnimationFrame(applyCodeViews));
   viewObserver.observe(findById("difflist"));
   viewObserver.observe(findById("detail-body"));
-  window.addEventListener("pagehide", () => { rememberPane(); saveState(); });
+  window.addEventListener("pagehide", () => {
+    rememberPane(); saveState();
+  });
   document.addEventListener("toggle", (event) => {
-    if (event.target.matches && event.target.matches("details.excerpt")) { rememberPane(); }
+    if (event.target.matches && event.target.matches("details.excerpt")) {
+      rememberPane();
+    }
   }, true);
-  findById("detail-body").addEventListener("scroll", () => { if (state.paneMemory && state.pinned && state.mode === "top-down") { state.paneMemory.scrollTop = findById("detail-body").scrollTop; } });
+  findById("detail-body").addEventListener("scroll", () => {
+    if (state.paneMemory && state.pinned && state.mode === "top-down") {
+      state.paneMemory.scrollTop = findById("detail-body").scrollTop;
+    }
+  });
   window.addEventListener("hashchange", () => switchMode(window.location.hash.slice(1)));
-  wideLayout.addEventListener("change", () => { document.body.classList.remove("sheet-open"); applyPinnedLayout(); applyCodeViews(); });
+  wideLayout.addEventListener("change", () => {
+    document.body.classList.remove("sheet-open"); applyPinnedLayout(); applyCodeViews();
+  });
   fitFlowchart();
   const saved = readSavedState();
   switchMode(window.location.hash.slice(1) || "top-down");
   applyCodeViews();
   restoreState(saved);
   fitMotivation();
-  if (isLive) { startTyping(); }
+  if (isLive) {
+    startTyping();
+  }
   describeAskContext();
   describeReviewTarget();
 }

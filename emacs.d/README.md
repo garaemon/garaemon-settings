@@ -129,10 +129,11 @@ emacs -Q --batch --eval '(progn (require (quote package)) (package-initialize))'
   $(printf -- '-l %s ' tests/*.el) -f ert-run-tests-batch-and-exit
 ```
 
-Pytest covers the Python scripts under `scripts/`:
+Pytest covers the Python scripts under `scripts/`. The root `uv.lock` pins
+the pytest version:
 
 ```sh
-python -m pytest tests/
+uv run pytest tests/
 ```
 
 ### Benchmarks (benchmarks/)

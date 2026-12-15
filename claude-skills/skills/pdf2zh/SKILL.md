@@ -25,6 +25,11 @@ output directory, and a read-only mount of the Gemini API key.
 
 - Docker is installed and the daemon is running.
 - A Gemini API key from Google AI Studio with access to the chosen model.
+  Not needed with `--engine ollama`.
+- For `--engine ollama` only: Ollama running on the host with the model
+  pulled. On Linux, Ollama must listen on the docker0 address
+  (`OLLAMA_HOST=172.17.0.1:11434`), because a container cannot reach the
+  host's loopback. Docker Desktop on macOS needs no change.
 - Input PDF accessible on the host filesystem.
 
 ## One-time setup
@@ -53,17 +58,19 @@ output directory, and a read-only mount of the Gemini API key.
 ## Usage
 
 ```text
-run.sh <input.pdf> [--output DIR] [--source-lang LANG] [--target-lang LANG]
+run.sh <input.pdf> [--engine gemini|ollama] [--output DIR]
+                   [--source-lang LANG] [--target-lang LANG]
                    [--model MODEL] [--pages RANGE] [-- <extra pdf2zh args>]
 ```
 
 | Flag | Default | Description |
 | --- | --- | --- |
 | `<input.pdf>` | (required) | Absolute or relative path to the source PDF |
+| `--engine ENGINE` | `gemini` | `gemini`, or `ollama` for the host's local Ollama |
 | `--output DIR` | `/tmp/pdf2zh` | Directory the translated PDFs are written to |
 | `--source-lang LANG` | `en` | Source language code (pdf2zh `--lang-in`) |
 | `--target-lang LANG` | `ja` | Target language code (pdf2zh `--lang-out`) |
-| `--model MODEL` | `${PDF2ZH_GEMINI_MODEL:-gemini-3.5-flash}` | Gemini model name |
+| `--model MODEL` | `${PDF2ZH_GEMINI_MODEL:-gemini-3.5-flash}`, or `${PDF2ZH_OLLAMA_MODEL:-gemma3:4b}` for Ollama | Model name for the chosen engine |
 | `--pages RANGE` | (all pages) | Page range, e.g. `1-3,5` (pdf2zh `--pages`) |
 
 Arguments after a literal `--` are forwarded to pdf2zh verbatim, for cases
@@ -112,7 +119,9 @@ Each `run.sh` invocation starts a container with:
 - An internal Docker network with no route out. A companion proxy container
   tunnels HTTPS to `generativelanguage.googleapis.com:443` only and refuses
   every other host, so the PDF and the key cannot reach anywhere but Gemini.
-  External DNS lookups fail too.
+  External DNS lookups fail too. With `--engine ollama`, the proxy instead
+  relays one port to the host's Ollama (`host.docker.internal:11434`) and
+  offers no other route, and no Gemini key is mounted.
 - Layout model, fonts, and cmaps baked into the image at build time, each
   verified against a hash shipped in babeldoc, so a run downloads nothing
 - Gemini forced as the translation engine; the API key reaches pdf2zh through

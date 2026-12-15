@@ -1,0 +1,4 @@
+# The Eijiro dictionary is installed by hand, so these files exist only on
+# hosts where it was installed.
+dictd_eijiro_data_path: /usr/local/share/dict/eijiro.dict
+dictd_eijiro_index_path: /usr/local/share/dict/eijiro.index
