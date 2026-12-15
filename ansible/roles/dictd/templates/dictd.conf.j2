@@ -40,7 +40,9 @@ allow inetd
 include /var/lib/dictd/db.list
 
 # User section here:
+{% if dictd_eijiro_installed | bool %}
 database eijiro {
-data  "/usr/local/share/dict/eijiro.dict"
-index "/usr/local/share/dict/eijiro.index"
+data  "{{ dictd_eijiro_data_path }}"
+index "{{ dictd_eijiro_index_path }}"
 }
+{% endif %}
