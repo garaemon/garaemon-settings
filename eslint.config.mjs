@@ -27,6 +27,15 @@ export default [
     settings: { "html/indent": "0" },
   },
   {
+    // Pages inline these files as classic scripts, which share their
+    // top-level functions with the page's module script as globals.
+    files: ["claude-skills/skills/branch-review/templates/shared/*.js"],
+    languageOptions: {
+      sourceType: "script",
+      globals: globals.browser,
+    },
+  },
+  {
     plugins: { "@stylistic": stylistic },
     rules: {
       "no-var": "error",

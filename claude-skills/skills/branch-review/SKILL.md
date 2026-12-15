@@ -73,6 +73,7 @@ command runs without a permission prompt.
 | `review_server.py` | Serving the review session, relaying the user's comments, and checking the review draft (Steps 5-6) |
 | `serve_walkthrough.py` | Serving `WALKTHROUGH.html` and relaying the reader's questions and review comments; run by the pr-walkthrough skill, not by this one |
 | `walkthrough_schema.py`, `walkthrough_diagram.py`, `json_fields.py` | Checking `walkthrough.json` and drawing its flowchart for `render_walkthrough.py`; not run directly |
+| `diff_table.py` | Rendering a diff as unified and side-by-side tables for `render_walkthrough.py`; not run directly |
 | `check_review_hook.py` | PostToolUse hook that checks `review.json` as soon as it is written; not run directly |
 | `list_commentable_lines.py` | Finding which lines can take an inline comment (Step 6) |
 | `post_review.py` | Creating a draft as a pending review; the review server runs it when the user clicks, never you |
