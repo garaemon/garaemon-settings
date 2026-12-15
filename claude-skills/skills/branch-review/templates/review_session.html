@@ -187,18 +187,28 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
 
   function setViewMode(mode) {
     session.viewMode = mode;
-    try { window.localStorage.setItem("review-session-view", mode); } catch { /* storage blocked */ }
+    try {
+      window.localStorage.setItem("review-session-view", mode);
+    } catch { /* storage blocked */ }
     findById("view-split").classList.toggle("active", mode === "split");
     findById("view-unified").classList.toggle("active", mode === "unified");
-    if (session.state) { renderReview(); }
+    if (session.state) {
+      renderReview();
+    }
   }
 
-  function findById(id) { return document.getElementById(id); }
+  function findById(id) {
+    return document.getElementById(id);
+  }
 
   function createElement(tag, className, text) {
     const element = document.createElement(tag);
-    if (className) { element.className = className; }
-    if (text !== undefined && text !== null) { element.textContent = text; }
+    if (className) {
+      element.className = className;
+    }
+    if (text !== undefined && text !== null) {
+      element.textContent = text;
+    }
     return element;
   }
 
@@ -206,15 +216,21 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     // The server renders *_html from markdown and escapes everything else.
     element.innerHTML = html;
     if (window.hljs) {
-      element.querySelectorAll("pre code").forEach(function (block) { window.hljs.highlightElement(block); });
+      element.querySelectorAll("pre code").forEach(function (block) {
+        window.hljs.highlightElement(block);
+      });
     }
   }
 
   function postJson(path, payload) {
     return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
       .then(function (response) {
-        return response.json().catch(function () { return {}; }).then(function (body) {
-          if (response.ok) { return body; }
+        return response.json().catch(function () {
+          return {};
+        }).then(function (body) {
+          if (response.ok) {
+            return body;
+          }
           const refusal = new Error(body.error || "HTTP " + response.status);
           refusal.isRefused = true;
           throw refusal;
@@ -232,11 +248,15 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
   }
 
   function describeLocation(path, line) {
-    if (!path) { return "whole review"; }
+    if (!path) {
+      return "whole review";
+    }
     return line ? path + ":" + line : path;
   }
 
-  function listMessages() { return session.state ? session.state.messages : []; }
+  function listMessages() {
+    return session.state ? session.state.messages : [];
+  }
 
   function listFindings() {
     const review = session.state && session.state.review;
@@ -244,19 +264,29 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
   }
 
   function countPending() {
-    return listMessages().filter(function (message) { return message.pending; }).length;
+    return listMessages().filter(function (message) {
+      return message.pending;
+    }).length;
   }
 
   function countAwaitingReply() {
-    return listMessages().filter(function (message) { return !message.pending && message.reply_html === null; }).length;
+    return listMessages().filter(function (message) {
+      return !message.pending && message.reply_html === null;
+    }).length;
   }
 
   // Comments carry a finding id, a path and line, or neither. A comment on a
   // finding that Claude removed joins the thread on the whole review.
   function selectThreadKey(message) {
-    const findingIds = listFindings().map(function (finding) { return finding.id; });
-    if (message.finding && findingIds.indexOf(message.finding) !== -1) { return "finding:" + message.finding; }
-    if (!message.finding && message.path && message.line) { return "line:" + message.path + ":" + message.line; }
+    const findingIds = listFindings().map(function (finding) {
+      return finding.id;
+    });
+    if (message.finding && findingIds.indexOf(message.finding) !== -1) {
+      return "finding:" + message.finding;
+    }
+    if (!message.finding && message.path && message.line) {
+      return "line:" + message.path + ":" + message.line;
+    }
     return "general";
   }
 
@@ -274,7 +304,9 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
   function buildMessageElement(message, isOffTarget) {
     const element = createElement("div", "message");
     let label = message.pending ? "Your comment (not sent yet)" : "Your comment";
-    if (isOffTarget && message.finding) { label += " on removed finding " + message.finding; }
+    if (isOffTarget && message.finding) {
+      label += " on removed finding " + message.finding;
+    }
     const who = createElement("p", "who", label);
     if (message.pending && session.isAlive) {
       const remove = createElement("button", "link-button", "Delete");
@@ -310,24 +342,34 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     compose.appendChild(textarea);
     compose.appendChild(send);
     function sendComment(text) {
-      if (!text || !session.isAlive) { return; }
+      if (!text || !session.isAlive) {
+        return;
+      }
       postJson("/messages", {
         kind: "comment", text: text, finding: target.finding || null,
         path: target.path || null, line: target.line || null,
       }).then(function () {
-        if (text === textarea.value.trim()) { textarea.value = ""; }
+        if (text === textarea.value.trim()) {
+          textarea.value = "";
+        }
         refreshState();
       }).catch(reportFailure);
     }
-    send.addEventListener("click", function () { sendComment(textarea.value.trim()); });
+    send.addEventListener("click", function () {
+      sendComment(textarea.value.trim());
+    });
     textarea.addEventListener("keydown", function (event) {
-      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { sendComment(textarea.value.trim()); }
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+        sendComment(textarea.value.trim());
+      }
     });
     if (canDrop) {
       const drop = createElement("button", "button secondary", "Drop");
       drop.type = "button";
       drop.title = "Ask Claude to remove this finding from the review";
-      drop.addEventListener("click", function () { sendComment(DROP_FINDING_TEXT); });
+      drop.addEventListener("click", function () {
+        sendComment(DROP_FINDING_TEXT);
+      });
       compose.appendChild(drop);
     }
     return compose;
@@ -386,7 +428,9 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     const keys = {};
     listMessages().forEach(function (message) {
       const key = selectThreadKey(message);
-      if (key.indexOf("line:" + path + ":") === 0) { keys[key] = true; }
+      if (key.indexOf("line:" + path + ":") === 0) {
+        keys[key] = true;
+      }
     });
     if (session.openComposeKey && session.openComposeKey.indexOf("line:" + path + ":") === 0) {
       keys[session.openComposeKey] = true;
@@ -426,8 +470,12 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
       }
       const deleted = [];
       const added = [];
-      while (index < lines.length && lines[index].kind === "delete") { deleted.push(lines[index]); index += 1; }
-      while (index < lines.length && lines[index].kind === "add") { added.push(lines[index]); index += 1; }
+      while (index < lines.length && lines[index].kind === "delete") {
+        deleted.push(lines[index]); index += 1;
+      }
+      while (index < lines.length && lines[index].kind === "add") {
+        added.push(lines[index]); index += 1;
+      }
       for (let offset = 0; offset < Math.max(deleted.length, added.length); offset += 1) {
         pairs.push({ left: deleted[offset] || null, right: added[offset] || null });
       }
@@ -454,7 +502,9 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     const cells = displayRow.element.querySelectorAll("td.number");
     const commentable = session.viewMode === "split" ? [cells[cells.length - 1]] : Array.prototype.slice.call(cells);
     commentable.forEach(function (cell) {
-      if (!cell || cell.classList.contains("empty")) { return; }
+      if (!cell || cell.classList.contains("empty")) {
+        return;
+      }
       cell.classList.add("commentable");
       cell.title = "Comment on this line";
       cell.addEventListener("click", function () {
@@ -478,13 +528,17 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     let previousNewLine = null;
     listDisplayRows(diffFile).forEach(function (displayRow) {
       const newLine = displayRow.newLine;
-      if (newLine !== null && previousNewLine !== null && newLine > previousNewLine + 1) { table.appendChild(buildGapRow()); }
+      if (newLine !== null && previousNewLine !== null && newLine > previousNewLine + 1) {
+        table.appendChild(buildGapRow());
+      }
       if (newLine !== null) {
         previousNewLine = newLine;
         makeLineCommentable(displayRow, diffFile.path);
       }
       table.appendChild(displayRow.element);
-      if (newLine === null) { return; }
+      if (newLine === null) {
+        return;
+      }
       (findingsByLine[newLine] || []).forEach(function (finding) {
         table.appendChild(buildAttachedRow(buildFindingCard(finding)));
       });
@@ -497,7 +551,11 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
 
   function listShownLines(diffFile) {
     const shown = {};
-    diffFile.lines.forEach(function (diffLine) { if (diffLine.new_line !== null) { shown[diffLine.new_line] = true; } });
+    diffFile.lines.forEach(function (diffLine) {
+      if (diffLine.new_line !== null) {
+        shown[diffLine.new_line] = true;
+      }
+    });
     return shown;
   }
 
@@ -516,7 +574,9 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
         outside.push(finding);
       }
     });
-    outside.forEach(function (finding) { section.appendChild(buildFindingCard(finding)); });
+    outside.forEach(function (finding) {
+      section.appendChild(buildFindingCard(finding));
+    });
     if (diffFile.is_binary) {
       section.appendChild(createElement("p", "card-body", "Binary file."));
     } else {
@@ -529,25 +589,35 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     const review = session.state.review;
     findById("review-error").hidden = !review.error;
     findById("review-error").textContent = review.error || "";
-    if (review.error) { return; }
+    if (review.error) {
+      return;
+    }
     const keepScroll = window.scrollY;
     findById("title").textContent = review.title;
     document.title = review.title;
     setHtml(findById("overall-body"), review.overall_html || "");
-    const filePaths = session.files.map(function (diffFile) { return diffFile.path; });
+    const filePaths = session.files.map(function (diffFile) {
+      return diffFile.path;
+    });
     const general = findById("general-findings");
     general.textContent = "";
     review.findings.forEach(function (finding) {
-      if (!finding.path || filePaths.indexOf(finding.path) === -1) { general.appendChild(buildFindingCard(finding)); }
+      if (!finding.path || filePaths.indexOf(finding.path) === -1) {
+        general.appendChild(buildFindingCard(finding));
+      }
     });
     fillThread(findById("general-thread"), "general");
     const overall = findById("overall");
     const oldCompose = overall.querySelector(":scope > .compose");
-    if (!oldCompose) { overall.appendChild(buildCompose({}, "Comment on the whole review, or ask Claude to look at something it missed", false)); }
+    if (!oldCompose) {
+      overall.appendChild(buildCompose({}, "Comment on the whole review, or ask Claude to look at something it missed", false));
+    }
     const files = findById("files");
     files.textContent = "";
     session.files.forEach(function (diffFile) {
-      const findings = review.findings.filter(function (finding) { return finding.path === diffFile.path; });
+      const findings = review.findings.filter(function (finding) {
+        return finding.path === diffFile.path;
+      });
       files.appendChild(buildFileSection(diffFile, findings));
     });
     renderFindingList(review);
@@ -560,18 +630,30 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     review.findings.forEach(function (finding) {
       const link = createElement("a", "finding-link", finding.id + ". " + finding.title);
       link.href = "#finding-" + finding.id;
-      const count = listMessages().filter(function (message) { return message.finding === finding.id; }).length;
-      if (count) { link.appendChild(createElement("span", "badge", String(count))); }
+      const count = listMessages().filter(function (message) {
+        return message.finding === finding.id;
+      }).length;
+      if (count) {
+        link.appendChild(createElement("span", "badge", String(count)));
+      }
       link.appendChild(createElement("span", "where", describeLocation(finding.path, finding.line)));
-      link.addEventListener("click", function () { showView("review"); });
+      link.addEventListener("click", function () {
+        showView("review");
+      });
       list.appendChild(link);
     });
-    if (!review.findings.length) { list.appendChild(createElement("p", "meta", "No findings left.")); }
+    if (!review.findings.length) {
+      list.appendChild(createElement("p", "meta", "No findings left."));
+    }
   }
 
   function findDiffLines(path, line) {
-    const diffFile = session.files.filter(function (candidate) { return candidate.path === path; })[0];
-    if (!diffFile) { return []; }
+    const diffFile = session.files.filter(function (candidate) {
+      return candidate.path === path;
+    })[0];
+    if (!diffFile) {
+      return [];
+    }
     return diffFile.lines.filter(function (diffLine) {
       const number = diffLine.new_line;
       return number !== null && number >= line - 3 && number <= line;
@@ -584,7 +666,9 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     const excerpt = findDiffLines(comment.path, comment.line);
     if (excerpt.length) {
       const table = createElement("table", "diff");
-      excerpt.forEach(function (diffLine) { table.appendChild(buildDiffRow(diffLine)); });
+      excerpt.forEach(function (diffLine) {
+        table.appendChild(buildDiffRow(diffLine));
+      });
       box.appendChild(table);
     }
     const body = createElement("div", "body");
@@ -648,7 +732,9 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
       setHtml(bodyHtml, draft.body_html || "<p>(empty)</p>");
       body.appendChild(bodyHtml);
       view.appendChild(body);
-      draft.comments.forEach(function (comment) { view.appendChild(buildDraftComment(comment)); });
+      draft.comments.forEach(function (comment) {
+        view.appendChild(buildDraftComment(comment));
+      });
       const note = createElement("p", "meta", "To change the draft, comment on the findings or the whole review in the Findings tab, send the comments, and ask for the draft again.");
       view.appendChild(note);
     }
@@ -697,9 +783,15 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
   }
 
   function refreshState() {
-    if (!session.isAlive) { return; }
-    fetch("/state").then(function (response) { return response.ok ? response.text() : null; }).then(function (text) {
-      if (text === null || text === session.lastStateText) { return; }
+    if (!session.isAlive) {
+      return;
+    }
+    fetch("/state").then(function (response) {
+      return response.ok ? response.text() : null;
+    }).then(function (text) {
+      if (text === null || text === session.lastStateText) {
+        return;
+      }
       session.lastStateText = text;
       session.state = JSON.parse(text);
       const focused = document.activeElement;
@@ -713,11 +805,15 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
   }
 
   function reportServerGone() {
-    if (!session.isAlive) { return; }
+    if (!session.isAlive) {
+      return;
+    }
     session.isAlive = false;
     window.clearInterval(session.pollTimer);
     findById("server-gone").hidden = false;
-    if (session.state) { render(); }
+    if (session.state) {
+      render();
+    }
   }
 
   findById("send-comments").addEventListener("click", function () {
@@ -731,13 +827,23 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
       render();
     }).catch(reportFailure);
   });
-  findById("view-split").addEventListener("click", function () { setViewMode("split"); });
-  findById("view-unified").addEventListener("click", function () { setViewMode("unified"); });
+  findById("view-split").addEventListener("click", function () {
+    setViewMode("split");
+  });
+  findById("view-unified").addEventListener("click", function () {
+    setViewMode("unified");
+  });
   setViewMode(session.viewMode);
-  findById("tab-review").addEventListener("click", function () { showView("review"); });
-  findById("tab-draft").addEventListener("click", function () { showView("draft"); });
+  findById("tab-review").addEventListener("click", function () {
+    showView("review");
+  });
+  findById("tab-draft").addEventListener("click", function () {
+    showView("draft");
+  });
 
-  fetch("/diff").then(function (response) { return response.json(); }).then(function (diff) {
+  fetch("/diff").then(function (response) {
+    return response.json();
+  }).then(function (diff) {
     session.files = diff.files;
     session.pollTimer = window.setInterval(refreshState, POLL_MILLISECONDS);
     refreshState();
