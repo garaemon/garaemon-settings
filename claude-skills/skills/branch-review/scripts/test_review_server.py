@@ -299,6 +299,16 @@ class HttpTest(SessionTestCase):
 
         self.assertTrue('id="view-split"' in page and 'id="view-unified"' in page)
 
+    def test_should_highlight_each_diff_line_by_the_file_language(self) -> None:
+        page = self.request("/").body
+
+        self.assertIn("window.hljs.highlight(diffLine.text", page)
+
+    def test_should_load_the_lisp_grammar_for_emacs_lisp_files(self) -> None:
+        page = self.request("/").body
+
+        self.assertIn("highlight.js/11.11.1/languages/lisp.min.js", page)
+
     def test_should_serve_the_diff_as_json(self) -> None:
         self.assertEqual(json.loads(self.request("/diff").body), {"files": []})
 
