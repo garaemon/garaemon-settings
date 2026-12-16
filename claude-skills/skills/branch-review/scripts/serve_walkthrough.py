@@ -40,12 +40,13 @@ selected, and are null when nothing was; "point" is the id of an approach
 point of a walkthrough, and "finding" the id of a review finding. A comment on
 a deleted line carries "old_line" (its number at the base) instead of "line".
 "next_command" is the command that listens again, and "next_step" says when
-to run it. "review_finished" is true when the batch ends a review round; it can be true
-with no messages, which means the reader approved the change.
+to run it. "review_finished" is true when the batch ends a review round; it
+can be true with no messages, which means the reader approved the change.
 
 Everything is kept as files in DIR, so the three subcommands share no process:
 messages.jsonl (written by serve), replies/ (written by reply), delivered.json
-(written by wait) and server.json (present while serve runs).
+(written by wait), server.json and server.log (present while serve runs), and
+waiter.json (present while wait runs).
 """
 
 from __future__ import annotations
@@ -798,7 +799,7 @@ def wait_for_messages(
 
 NEXT_STEP = (
     "Reply to every question and comment, then run next_command again in the background "
-    "with timeout 86400000. The page shows the user that you are not listening until you do."
+    "with timeout 86400000. Until you do, nothing the user sends from the page reaches you."
 )
 
 
