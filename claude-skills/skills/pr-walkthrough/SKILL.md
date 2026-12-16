@@ -330,17 +330,19 @@ uv run --project ${CLAUDE_SKILL_DIR}/../branch-review ${CLAUDE_SKILL_DIR}/../bra
 The script checks the file before it writes anything. When it lists problems,
 fix `walkthrough.json` and run it again; do not work around a check.
 
-Then serve the page. Run this command **in the background**
-(`run_in_background: true`) with `timeout: 86400000`:
+Then serve the page. This is not a background command: `--detach` serves from
+a process of its own and returns once the page is up, so Claude Code's limit
+on background commands cannot stop the page.
 
 ```bash
-uv run --project ${CLAUDE_SKILL_DIR}/../branch-review ${CLAUDE_SKILL_DIR}/../branch-review/scripts/serve_walkthrough.py serve <dir> --open
+uv run --project ${CLAUDE_SKILL_DIR}/../branch-review ${CLAUDE_SKILL_DIR}/../branch-review/scripts/serve_walkthrough.py serve <dir> --open --detach
 ```
 
-The command opens the page in the default browser and serves it on
-`127.0.0.1` until the page has been closed for 30 minutes. Read its first line
-of output, `serving http://127.0.0.1:<port>/`, and tell the user that URL
-together with two or three sentences on what the change does.
+The server opens the page in the default browser and serves it on
+`127.0.0.1` until the page has been closed for 30 minutes. Running the command
+again while it serves reuses the server. Read the line
+`serving http://127.0.0.1:<port>/`, and tell the user that URL together with
+two or three sentences on what the change does.
 
 ### Step 5: Wait for the reader
 
@@ -360,9 +362,15 @@ When the command exits, read the JSON that it printed:
 - `"status": "gone"` (exit status 2): the server died without cleaning up,
   for example because its background task was killed. Tell the user, and
   serve the page again if they still want it.
-- `"status": "messages"`: handle every message as described below, then run
-  the `wait` command again. A question or comment you have not replied to
-  comes again from the next `wait`, so reply to each one.
+- `"status": "messages"`: handle every message as described below, then do
+  what `next_step` says: run `next_command` in the background again, with
+  `timeout: 86400000`. A question or comment you have not replied to comes
+  again from the next `wait`, so reply to each one.
+- No JSON, because Claude Code stopped the command at its time limit: the
+  page is still served. Run the `wait` command again. Claude Code caps a
+  background command at 2 hours unless the user sets `BASH_MAX_TIMEOUT_MS`;
+  offer to add `"env": { "BASH_MAX_TIMEOUT_MS": "86400000" }` to
+  `~/.claude/settings.json`, merged into the existing file.
 
 Each message carries `path`, `line`, `step`, and `point`, which name what the
 reader had selected. `point` is the `id` of an approach point. A comment on a
