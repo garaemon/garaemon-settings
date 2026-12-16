@@ -2,7 +2,8 @@
      diff from /diff once and polls /state for the review, the conversation,
      and the draft. Every text from the repository is set with textContent;
      only the *_html fields, which the server renders from markdown and
-     escapes, go through innerHTML. -->
+     escapes, and the diff lines highlight.js returns, which it escapes, go
+     through innerHTML. -->
 <!doctype html>
 <html>
 <head>
@@ -13,6 +14,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/github.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/github-dark.min.css" media="(prefers-color-scheme: dark)">
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/languages/lisp.min.js"></script>
 <style>
 :root {
   color-scheme: light dark;
@@ -254,6 +256,35 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     }
   }
 
+  // Keyed by diff line object, because every state change rebuilds the diff
+  // tables and highlighting a large diff again on each poll is slow.
+  const highlightedLineHtml = new WeakMap();
+
+  // Returns the highlight.js language for a path, or "" to leave its lines
+  // plain: an extension such as "py" or "ts" is also a highlight.js alias,
+  // and an extensionless name such as "Makefile" is tried in lower case.
+  function selectHighlightLanguage(path) {
+    if (!window.hljs) {
+      return "";
+    }
+    const baseName = path.split("/").pop().toLowerCase();
+    const extension = baseName.indexOf(".") === -1 ? baseName : baseName.split(".").pop();
+    return window.hljs.getLanguage(extension) ? extension : "";
+  }
+
+  // Each line is highlighted alone, so a construct that spans lines, such as
+  // a block comment, colors only its first line.
+  function fillCodeCell(cell, diffLine, language) {
+    if (!language) {
+      cell.textContent = diffLine.text;
+      return;
+    }
+    if (!highlightedLineHtml.has(diffLine)) {
+      highlightedLineHtml.set(diffLine, window.hljs.highlight(diffLine.text, { language: language, ignoreIllegals: true }).value);
+    }
+    cell.innerHTML = highlightedLineHtml.get(diffLine);
+  }
+
   function postJson(path, payload) {
     return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
       .then(function (response) {
@@ -434,12 +465,13 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     return card;
   }
 
-  function buildDiffRow(diffLine) {
+  function buildDiffRow(diffLine, language) {
     const row = createElement("tr", diffLine.kind);
     const oldNumber = createElement("td", "number", diffLine.old_line);
     const newNumber = createElement("td", "number", diffLine.new_line);
     const sign = createElement("td", "sign", diffLine.kind === "add" ? "+" : diffLine.kind === "delete" ? "-" : "");
-    const code = createElement("td", "code", diffLine.text);
+    const code = createElement("td", "code");
+    fillCodeCell(code, diffLine, language);
     row.appendChild(oldNumber);
     row.appendChild(newNumber);
     row.appendChild(sign);
@@ -470,7 +502,7 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     return keys;
   }
 
-  function buildSplitHalf(row, diffLine, side) {
+  function buildSplitHalf(row, diffLine, side, language) {
     if (!diffLine) {
       row.appendChild(createElement("td", "number empty"));
       row.appendChild(createElement("td", "code empty"));
@@ -479,13 +511,15 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     const number = side === "old" ? diffLine.old_line : diffLine.new_line;
     const kind = diffLine.kind === "context" ? "" : " " + diffLine.kind;
     row.appendChild(createElement("td", "number" + kind, number));
-    row.appendChild(createElement("td", "code" + kind, diffLine.text));
+    const code = createElement("td", "code" + kind);
+    fillCodeCell(code, diffLine, language);
+    row.appendChild(code);
   }
 
-  function buildSplitRow(left, right) {
+  function buildSplitRow(left, right, language) {
     const row = createElement("tr", "split-row");
-    buildSplitHalf(row, left, "old");
-    buildSplitHalf(row, right, "new");
+    buildSplitHalf(row, left, "old", language);
+    buildSplitHalf(row, right, "new", language);
     return row;
   }
 
@@ -518,13 +552,14 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
   // Each display row names the head-side line it ends on, which is where its
   // findings and comments attach; a row that shows only deleted text has none.
   function listDisplayRows(diffFile) {
+    const language = selectHighlightLanguage(diffFile.path);
     if (session.viewMode === "split") {
       return pairSplitLines(diffFile.lines).map(function (pair) {
-        return { element: buildSplitRow(pair.left, pair.right), newLine: pair.right ? pair.right.new_line : null };
+        return { element: buildSplitRow(pair.left, pair.right, language), newLine: pair.right ? pair.right.new_line : null };
       });
     }
     return diffFile.lines.map(function (diffLine) {
-      return { element: buildDiffRow(diffLine), newLine: diffLine.new_line };
+      return { element: buildDiffRow(diffLine, language), newLine: diffLine.new_line };
     });
   }
 
@@ -698,8 +733,9 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     const excerpt = findDiffLines(comment.path, comment.line);
     if (excerpt.length) {
       const table = createElement("table", "diff");
+      const language = selectHighlightLanguage(comment.path);
       excerpt.forEach(function (diffLine) {
-        table.appendChild(buildDiffRow(diffLine));
+        table.appendChild(buildDiffRow(diffLine, language));
       });
       box.appendChild(table);
     }
@@ -928,13 +964,28 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     showView("draft");
   });
 
-  fetch("/diff").then(function (response) {
-    return response.json();
-  }).then(function (diff) {
-    session.files = diff.files;
-    session.pollTimer = window.setInterval(refreshState, POLL_MILLISECONDS);
-    refreshState();
-  }).catch(reportServerGone);
+  function startSession() {
+    // Map the "el" extension to the lisp grammar: highlight.js ships no Emacs
+    // Lisp grammar, and selectHighlightLanguage() looks names up as aliases.
+    if (window.hljs && window.hljs.getLanguage("lisp")) {
+      window.hljs.registerAliases(["el", "elisp", "emacs-lisp"], { languageName: "lisp" });
+    }
+    fetch("/diff").then(function (response) {
+      return response.json();
+    }).then(function (diff) {
+      session.files = diff.files;
+      session.pollTimer = window.setInterval(refreshState, POLL_MILLISECONDS);
+      refreshState();
+    }).catch(reportServerGone);
+  }
+
+  // Deferred scripts have run by DOMContentLoaded, so waiting for it keeps a
+  // fast /diff response from rendering the diff before highlight.js loads.
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", startSession);
+  } else {
+    startSession();
+  }
 })();
 </script>
 </body>
