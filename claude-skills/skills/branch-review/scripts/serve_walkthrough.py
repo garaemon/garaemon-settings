@@ -8,8 +8,8 @@ review_server.py reuses the message files and the waiting loop:
 
     serve_walkthrough.py serve DIR --open
         Serve DIR/WALKTHROUGH.html on 127.0.0.1 and open it in the browser.
-        Runs until the page has been closed for a while, so start it in the
-        background.
+        Runs until the page has been closed for a while. --detach serves
+        from a process of its own and returns once the page is up.
 
     serve_walkthrough.py wait DIR
         Block until the reader sends something, then print it as JSON and
@@ -52,6 +52,7 @@ import argparse
 import json
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -74,6 +75,7 @@ MESSAGE_LOG_NAME = "messages.jsonl"
 REPLY_DIRECTORY_NAME = "replies"
 DELIVERED_NAME = "delivered.json"
 SERVER_INFO_NAME = "server.json"
+SERVER_LOG_NAME = "server.log"
 
 QUESTION_KIND = "question"
 COMMENT_KIND = "comment"
@@ -101,6 +103,11 @@ WAIT_POLL_SECONDS = 0.5
 # Chrome opens speculative connections that may never send a request; a read
 # timeout ends each of them instead of leaving a thread waiting forever.
 REQUEST_READ_TIMEOUT_SECONDS = 5
+# review_server.py reads the whole diff before it serves, which takes a while
+# on a large range.
+DETACH_READY_TIMEOUT_SECONDS = 60
+DETACH_POLL_SECONDS = 0.1
+DETACH_FLAG = "--detach"
 # `wait` exits with this status when server.json names a process that is gone.
 SERVER_GONE_EXIT_STATUS = 2
 
@@ -635,8 +642,8 @@ def run_until_idle(
     """
     url = f"http://{LOOPBACK_ADDRESS}:{server.server_address[1]}/"
     info_path = directory / SERVER_INFO_NAME
-    info_path.write_text(json.dumps({"url": url, "pid": os.getpid()}), encoding="utf-8")
     print(f"serving {url}", flush=True)
+    info_path.write_text(json.dumps({"url": url, "pid": os.getpid()}), encoding="utf-8")
     if should_open_browser and not webbrowser.open(url):
         print(f"NOTE: no browser could be started; open {url} by hand", flush=True)
     server.timeout = SERVE_TICK_SECONDS
@@ -664,6 +671,50 @@ def is_server_running(directory: Path) -> bool:
     except (OSError, ValueError, KeyError, TypeError):
         return False
     return True
+
+
+def read_running_url(directory: Path) -> str | None:
+    """Return the URL of the live server of directory, or None when none runs."""
+    if not is_server_running(directory):
+        return None
+    url = json.loads((directory / SERVER_INFO_NAME).read_text(encoding="utf-8")).get("url")
+    return url if isinstance(url, str) else None
+
+
+def start_detached(directory: Path, script: Path, serve_arguments: Sequence[str]) -> int:
+    """Start `serve` in a session of its own, report its URL, and return the exit status.
+
+    The server outlives the command, so a shell or agent that kills its
+    background tasks after a time limit cannot stop the page. A server that
+    already serves directory is reused.
+    """
+    running_url = read_running_url(directory)
+    if running_url is not None:
+        print(f"serving {running_url} (already running)")
+        return 0
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / SERVER_INFO_NAME).unlink(missing_ok=True)
+    log_path = directory / SERVER_LOG_NAME
+    with log_path.open("wb") as log_file:
+        process = subprocess.Popen(
+            [sys.executable, str(script), *serve_arguments],
+            stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True,
+        )
+    deadline = time.monotonic() + DETACH_READY_TIMEOUT_SECONDS
+    while time.monotonic() < deadline and process.poll() is None:
+        if read_running_url(directory) is not None:
+            # The server prints its URL and any NOTE before it writes server.json.
+            print(log_path.read_text(encoding="utf-8").strip())
+            return 0
+        time.sleep(DETACH_POLL_SECONDS)
+    print(log_path.read_text(encoding="utf-8").strip(), file=sys.stderr)
+    print(f"error: the server did not start; see {log_path}", file=sys.stderr)
+    return 1
+
+
+def remove_detach_flag(argv: Sequence[str]) -> list[str]:
+    """Return the command line the detached server runs: the same, without --detach."""
+    return [argument for argument in argv if argument != DETACH_FLAG]
 
 
 def wait_for_messages(
@@ -710,6 +761,9 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="seconds without a request before stopping (default: %(default)s)",
     )
     serve_parser.add_argument("--open", action="store_true", help="open the page in the browser")
+    serve_parser.add_argument(
+        DETACH_FLAG, action="store_true", help="serve from a process of its own and return once it serves",
+    )
     wait_parser = subparsers.add_parser("wait", help="block until the reader sends something")
     wait_parser.add_argument("directory", help="directory the page is served from")
     reply_parser = subparsers.add_parser("reply", help="reply to a question or comment")
@@ -723,6 +777,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     directory = Path(args.directory)
     try:
+        if args.command == "serve" and args.detach:
+            command_line = sys.argv[1:] if argv is None else list(argv)
+            return start_detached(directory, Path(__file__).resolve(), remove_detach_flag(command_line))
         if args.command == "serve":
             return serve(directory, args.port, args.idle_timeout, args.open)
         if args.command == "wait":

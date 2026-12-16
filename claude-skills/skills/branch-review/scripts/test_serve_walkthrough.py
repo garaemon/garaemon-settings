@@ -581,5 +581,51 @@ class ServeProcessTest(DirectoryTestCase):
         self.assertFalse((self.directory / SERVER_INFO_NAME).exists())
 
 
+
+class DetachTest(DirectoryTestCase):
+    def run_detached(self) -> subprocess.CompletedProcess[str]:
+        script = pathlib.Path(serve_walkthrough.__file__)
+        return subprocess.run(
+            [sys.executable, str(script), "serve", str(self.directory), "--detach"],
+            capture_output=True, text=True, timeout=30,
+        )
+
+    def stop_detached_server(self) -> None:
+        info_path = self.directory / SERVER_INFO_NAME
+        if info_path.exists():
+            with contextlib.suppress(OSError):
+                os.kill(json.loads(info_path.read_text(encoding="utf-8"))["pid"], signal.SIGTERM)
+
+    def test_should_return_while_the_server_keeps_serving(self) -> None:
+        (self.directory / HTML_REPORT_NAME).write_text("<p>page</p>", encoding="utf-8")
+        self.addCleanup(self.stop_detached_server)
+
+        self.run_detached()
+
+        self.assertTrue(serve_walkthrough.is_server_running(self.directory))
+
+    def test_should_print_the_url_of_the_detached_server(self) -> None:
+        (self.directory / HTML_REPORT_NAME).write_text("<p>page</p>", encoding="utf-8")
+        self.addCleanup(self.stop_detached_server)
+
+        result = self.run_detached()
+
+        self.assertRegex(result.stdout, r"serving http://127\.0\.0\.1:\d+/")
+
+    def test_should_reuse_a_server_that_is_already_running(self) -> None:
+        (self.directory / SERVER_INFO_NAME).write_text(
+            json.dumps({"url": "http://127.0.0.1:1234/", "pid": os.getpid()}), encoding="utf-8"
+        )
+
+        result = self.run_detached()
+
+        self.assertIn("serving http://127.0.0.1:1234/", result.stdout)
+
+    def test_should_fail_when_the_server_cannot_start(self) -> None:
+        result = self.run_detached()
+
+        self.assertEqual(result.returncode, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
