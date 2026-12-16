@@ -229,44 +229,50 @@ discarding read the hunk text as a patch.
 
 ## Org Git Sync
 
-`my-org-git-sync.el` keeps the Org repository under `org-directory` in sync
-with its remote without blocking the editor:
+Emacs and coding agents both write to the Org repository, so the sync runs
+outside Emacs. `scripts/sync-org.sh` at the repository root commits,
+rebases, and pushes the Org repository whoever wrote it. Run these scripts
+once per machine that holds the repository:
+
+1. `scripts/setup-org-deploy-key.sh` gives the remote a deploy key that
+   works without the 1Password SSH agent, which a background job cannot
+   unlock.
+1. `scripts/install-org-sync.sh` runs the sync every five minutes.
+
+The periodic job works this way:
+
+- On macOS, a launchd agent runs the sync and logs to
+  `~/Library/Logs/org-sync.log`.
+- On Linux, the `org-sync.timer` systemd user timer runs the sync.
+- `global-auto-revert-mode` reloads the buffers whose files a rebase
+  changed.
+- A rebase conflict is aborted and shown as a desktop notification. Resolve
+  it by hand; the sync fails until then.
+
+`lisp/my-org-git-sync.el` syncs from inside Emacs instead, for a machine
+without the periodic job. `init-org.el` does not load it. To use it, add
+these hooks to `custom.el`:
+
+```elisp
+(require 'my-org-git-sync)
+(add-hook 'find-file-hook #'my-org-git-sync-fetch-on-find-file)
+(add-hook 'after-save-hook #'my-org-git-sync-schedule-auto-commit)
+```
+
+The module works this way:
 
 - Opening an Org file runs `git fetch` in the background, at most once a day
   per repository, and asks about a merge only when the branch fell behind.
 - Saving an Org file schedules a commit and push that run after
   `my-org-git-sync-auto-commit-idle-delay` seconds of idle time (5 minutes).
-
-The fetch and the commit chain run as asynchronous git processes:
-
-- Each process runs on a pipe with `GIT_TERMINAL_PROMPT=0` and ssh in batch
-  mode, so a credential prompt fails instead of freezing Emacs.
+- Each git process runs on a pipe with `GIT_TERMINAL_PROMPT=0` and ssh in
+  batch mode, so a credential prompt fails instead of freezing Emacs.
 - The `GIT_SSH_COMMAND` the module sets takes precedence over `GIT_SSH` and
   `core.sshCommand`, so pick a key for the Org remote in `~/.ssh/config`.
 - A command that outlives `my-org-git-sync-command-timeout` gets a SIGINT,
   and a SIGKILL `my-org-git-sync-kill-grace-period` seconds later.
-- A save that lands while a chain runs starts another chain when that chain
-  ends.
-- Only `git rev-list` and `git merge --ff-only`, behind the merge prompt, run
-  synchronously.
-- The chain stages only the files under `org-directory`, so an Org
-  directory inside a larger repository leaves the rest of that repository
-  alone.
-- The output of every command lands in the `*org-git-sync*` buffer. If auto
-  commits stop and the buffer shows a chain that never reported back,
-  `M-x my-org-git-sync-reset` lets the next save start one again.
-
-The auto commit runs only after a save in Emacs, so files that coding agents
-write wait for the next save. `scripts/sync-org.sh` at the repository root
-commits, rebases, and pushes the Org repository whoever wrote it. Run
-`scripts/install-org-sync.sh` once per machine to run the sync every five
-minutes:
-
-- On macOS, the script loads a launchd agent that logs to
-  `~/Library/Logs/org-sync.log`.
-- On Linux, the script enables the `org-sync.timer` systemd user timer.
-- A rebase conflict is aborted and shown as a desktop notification. Resolve
-  it by hand; the sync fails until then.
+- The output of every command lands in the `*org-git-sync*` buffer.
+  `M-x my-org-git-sync-reset` unblocks a chain that never reported back.
 
 ## Excalidraw Drawings
 
