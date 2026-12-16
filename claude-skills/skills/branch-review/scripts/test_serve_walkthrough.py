@@ -32,11 +32,9 @@ from serve_walkthrough import (
     SERVER_GONE_EXIT_STATUS,
     SERVER_INFO_NAME,
     MessagesArrived,
-    WaitResult,
     append_message,
     build_thread,
     create_server,
-    follow_messages,
     mark_delivered,
     read_messages,
     retract_comment,
@@ -283,47 +281,6 @@ class WaitForMessagesTest(DirectoryTestCase):
         result = wait_for_messages(self.directory, sleep=lambda seconds: None)
 
         self.assertEqual(result.status, "gone")
-
-
-class FollowMessagesTest(DirectoryTestCase):
-    def setUp(self) -> None:
-        super().setUp()
-        self.emitted: list[WaitResult] = []
-        (self.directory / SERVER_INFO_NAME).write_text(json.dumps({"pid": os.getpid()}), encoding="utf-8")
-
-    def stop_server(self, seconds: float) -> None:
-        (self.directory / SERVER_INFO_NAME).unlink()
-
-    def list_emitted_texts(self) -> list[str]:
-        return [
-            message.text
-            for result in self.emitted
-            if isinstance(result, MessagesArrived)
-            for message in result.messages
-        ]
-
-    def test_should_emit_an_unanswered_question_once(self) -> None:
-        self.add(QUESTION_KIND, "Why 3?")
-
-        follow_messages(self.directory, emit=self.emitted.append, sleep=self.stop_server)
-
-        self.assertEqual(self.list_emitted_texts(), ["Why 3?"])
-
-    def test_should_emit_a_question_sent_while_following(self) -> None:
-        def send_question_then_stop(seconds: float) -> None:
-            if read_messages(self.directory):
-                self.stop_server(seconds)
-            else:
-                self.add(QUESTION_KIND, "Why 3?")
-
-        follow_messages(self.directory, emit=self.emitted.append, sleep=send_question_then_stop)
-
-        self.assertEqual(self.list_emitted_texts(), ["Why 3?"])
-
-    def test_should_return_closed_once_the_server_stops(self) -> None:
-        result = follow_messages(self.directory, emit=self.emitted.append, sleep=self.stop_server)
-
-        self.assertEqual(result.status, "closed")
 
 
 class HttpTest(DirectoryTestCase):
@@ -590,14 +547,6 @@ class MainTest(DirectoryTestCase):
         result = self.run_main("wait", str(self.directory))
 
         self.assertEqual(json.loads(result.output)["status"], "closed")
-
-    def test_should_print_one_json_line_per_batch_when_following(self) -> None:
-        self.add(QUESTION_KIND, "Why 3?")
-
-        result = self.run_main("wait", str(self.directory), "--follow")
-
-        statuses = [json.loads(line)["status"] for line in result.output.splitlines()]
-        self.assertEqual(statuses, ["messages", "closed"])
 
     def test_should_exit_with_gone_status_when_server_died(self) -> None:
         (self.directory / SERVER_INFO_NAME).write_text(json.dumps({"pid": start_and_reap()}), encoding="utf-8")

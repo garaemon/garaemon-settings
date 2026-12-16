@@ -19,8 +19,6 @@ until the user submits it on GitHub.
         arrive when the user finishes a round. A "draft_request" (write the
         draft now) and a "published" record (the pending review exists; its
         text is the URL) arrive at once.
-        With --follow, print each batch as one JSON line and keep waiting
-        until the server stops.
 
     review_server.py reply DIR --id m3 --file reply.md
         Attach a markdown reply to comment m3.
@@ -81,12 +79,13 @@ from serve_walkthrough import (
     describe_post_refusal,
     is_own_host,
     parse_posted_message,
+    print_wait_result,
     read_json_body,
     retract_comment,
     run_until_idle,
-    run_wait,
     send_body,
     send_json,
+    wait_for_messages,
     write_reply,
 )
 
@@ -526,14 +525,10 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="seconds without a request before stopping (default: %(default)s)",
     )
     serve_parser.add_argument("--open", action="store_true", help="open the page in the browser")
-    wait_parser = subparsers.add_parser("wait", help="block until the user sends something")
-    wait_parser.add_argument("directory", help="directory the session runs in")
-    wait_parser.add_argument(
-        "--follow", action="store_true",
-        help="print each batch as one JSON line and keep waiting until the server stops",
-    )
-    check_parser = subparsers.add_parser("check-draft", help="check draft.json against the pull request diff")
-    check_parser.add_argument("directory", help="directory the session runs in")
+    for name, help_text in (("wait", "block until the user sends something"),
+                            ("check-draft", "check draft.json against the pull request diff")):
+        subparser = subparsers.add_parser(name, help=help_text)
+        subparser.add_argument("directory", help="directory the session runs in")
     reply_parser = subparsers.add_parser("reply", help="reply to a comment")
     reply_parser.add_argument("directory", help="directory the session runs in")
     reply_parser.add_argument("--id", required=True, help="id of the comment, as wait printed it")
@@ -548,7 +543,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "serve":
             return serve(args)
         if args.command == "wait":
-            return run_wait(directory, args.follow)
+            return print_wait_result(wait_for_messages(directory))
         if args.command == "check-draft":
             return check_draft(directory)
         write_reply(directory, args.id, Path(args.file).read_text(encoding="utf-8"))
