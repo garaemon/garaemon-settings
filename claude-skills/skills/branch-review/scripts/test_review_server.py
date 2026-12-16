@@ -195,6 +195,22 @@ class WaitCommandTest(SessionTestCase):
         self.assertEqual(json.loads(output.getvalue())["status"], "closed")
 
 
+class DetachCommandTest(SessionTestCase):
+    def test_should_reuse_a_session_server_that_is_already_running(self) -> None:
+        (self.directory / "server.json").write_text(
+            json.dumps({"url": "http://127.0.0.1:1234/", "pid": os.getpid()}), encoding="utf-8"
+        )
+        output = io.StringIO()
+
+        with contextlib.redirect_stdout(output):
+            main([
+                "serve", str(self.directory), "--review", str(self.review_path),
+                "--base", "base", "--head", "head", "--detach",
+            ])
+
+        self.assertIn("serving http://127.0.0.1:1234/", output.getvalue())
+
+
 class PublishDraftTest(SessionTestCase):
     def test_should_refuse_when_there_is_no_draft(self) -> None:
         with self.assertRaisesRegex(ValueError, "no draft"):

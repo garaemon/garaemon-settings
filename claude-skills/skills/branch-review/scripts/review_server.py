@@ -11,7 +11,8 @@ until the user submits it on GitHub.
 
     review_server.py serve DIR --review review.json --base B --head H --open
         Serve the session on 127.0.0.1 until the page has been closed for a
-        while, so start it in the background. --pr names the pull request
+        while. --detach serves from a process of its own and returns once
+        the page is up. --pr names the pull request
         when the current branch does not have one.
 
     review_server.py wait DIR
@@ -65,6 +66,7 @@ from render_walkthrough import DiffLine, parse_unified_diff, read_changes, resol
 from serve_walkthrough import (
     COMMENT_KIND,
     DEFAULT_IDLE_TIMEOUT_SECONDS,
+    DETACH_FLAG,
     DRAFT_REQUEST_KIND,
     FINISH_KIND,
     LOOPBACK_ADDRESS,
@@ -81,10 +83,12 @@ from serve_walkthrough import (
     parse_posted_message,
     print_wait_result,
     read_json_body,
+    remove_detach_flag,
     retract_comment,
     run_until_idle,
     send_body,
     send_json,
+    start_detached,
     wait_for_messages,
     write_reply,
 )
@@ -525,6 +529,9 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="seconds without a request before stopping (default: %(default)s)",
     )
     serve_parser.add_argument("--open", action="store_true", help="open the page in the browser")
+    serve_parser.add_argument(
+        DETACH_FLAG, action="store_true", help="serve from a process of its own and return once it serves",
+    )
     for name, help_text in (("wait", "block until the user sends something"),
                             ("check-draft", "check draft.json against the pull request diff")):
         subparser = subparsers.add_parser(name, help=help_text)
@@ -540,6 +547,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     directory = Path(args.directory)
     try:
+        if args.command == "serve" and args.detach:
+            command_line = sys.argv[1:] if argv is None else list(argv)
+            return start_detached(directory, Path(__file__).resolve(), remove_detach_flag(command_line))
         if args.command == "serve":
             return serve(args)
         if args.command == "wait":
