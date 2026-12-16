@@ -179,6 +179,14 @@ class BuildStateTest(SessionTestCase):
 
         self.assertIn("pending", draft.error if isinstance(draft, DraftLoadError) else "")
 
+    def test_should_report_that_claude_is_away_before_any_wait(self) -> None:
+        self.assertEqual(build_state(self.directory, self.session).listener, "away")
+
+    def test_should_offer_a_prompt_that_runs_wait_on_the_session(self) -> None:
+        prompt = build_state(self.directory, self.session).resume_prompt
+
+        self.assertIn(f"review_server.py wait {self.directory.resolve()}", prompt)
+
     def test_should_name_the_pull_request(self) -> None:
         pull_request = build_state(self.directory, self.session).pull_request
 
