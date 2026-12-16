@@ -32,10 +32,13 @@ from serve_walkthrough import (
     SERVER_GONE_EXIT_STATUS,
     SERVER_INFO_NAME,
     MessagesArrived,
+    WAITER_INFO_NAME,
     append_message,
+    build_wait_command,
     build_thread,
     create_server,
     mark_delivered,
+    read_listener_state,
     read_messages,
     retract_comment,
     select_deliverable,
@@ -281,6 +284,61 @@ class WaitForMessagesTest(DirectoryTestCase):
         result = wait_for_messages(self.directory, sleep=lambda seconds: None)
 
         self.assertEqual(result.status, "gone")
+
+
+class ListenerStateTest(DirectoryTestCase):
+    def write_waiter_info(self, process_id: int) -> None:
+        (self.directory / WAITER_INFO_NAME).write_text(json.dumps({"pid": process_id}), encoding="utf-8")
+
+    def test_should_be_listening_while_a_wait_runs(self) -> None:
+        self.write_waiter_info(os.getpid())
+
+        self.assertEqual(read_listener_state(self.directory), "listening")
+
+    def test_should_be_away_when_no_wait_ever_ran(self) -> None:
+        self.assertEqual(read_listener_state(self.directory), "away")
+
+    def test_should_be_away_when_the_wait_process_died(self) -> None:
+        self.write_waiter_info(start_and_reap())
+
+        self.assertEqual(read_listener_state(self.directory), "away")
+
+    def test_should_be_busy_while_a_delivered_question_has_no_reply(self) -> None:
+        self.add(QUESTION_KIND)
+        mark_delivered(self.directory, select_deliverable(self.directory))
+
+        self.assertEqual(read_listener_state(self.directory), "busy")
+
+    def test_should_be_away_once_every_delivered_question_has_a_reply(self) -> None:
+        question_id = self.add(QUESTION_KIND)
+        mark_delivered(self.directory, select_deliverable(self.directory))
+        write_reply(self.directory, question_id, "Because.")
+
+        self.assertEqual(read_listener_state(self.directory), "away")
+
+    def test_should_be_listening_inside_wait_for_messages(self) -> None:
+        (self.directory / SERVER_INFO_NAME).write_text(json.dumps({"pid": os.getpid()}), encoding="utf-8")
+        observed: list[str] = []
+
+        def record_then_stop(seconds: float) -> None:
+            observed.append(read_listener_state(self.directory))
+            (self.directory / SERVER_INFO_NAME).unlink()
+
+        wait_for_messages(self.directory, sleep=record_then_stop)
+
+        self.assertEqual(observed, ["listening"])
+
+    def test_should_stop_listening_once_wait_for_messages_returns(self) -> None:
+        wait_for_messages(self.directory, sleep=lambda seconds: None)
+
+        self.assertEqual(read_listener_state(self.directory), "away")
+
+
+class BuildWaitCommandTest(unittest.TestCase):
+    def test_should_run_the_script_in_the_project_of_its_skill(self) -> None:
+        command = build_wait_command(pathlib.Path("/skills/review/scripts/serve.py"), pathlib.Path("/tmp/session"))
+
+        self.assertEqual(command, "uv run --project /skills/review /skills/review/scripts/serve.py wait /tmp/session")
 
 
 class HttpTest(DirectoryTestCase):
