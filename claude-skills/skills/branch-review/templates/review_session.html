@@ -92,6 +92,7 @@ table.diff.split td.code:last-child { border-right: 0; }
 table.diff.split td.add { background: var(--add); }
 table.diff.split td.delete { background: var(--delete); }
 table.diff.split td.empty { background: var(--surface-2); }
+#draft-language { padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
 .view-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .view-toggle button { padding: 3px 10px; border: 0; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
 .view-toggle button.active { background: var(--accent); color: var(--accent-text); }
@@ -137,6 +138,11 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
 <button type="button" id="view-unified">Unified</button>
 </span>
 <button type="button" class="button" id="send-comments" disabled>Send comments</button>
+<select id="draft-language" aria-label="Language of the review draft" title="Language of the review draft">
+<option value="">Draft: as findings</option>
+<option value="English">Draft: English</option>
+<option value="Japanese">Draft: Japanese</option>
+</select>
 <button type="button" class="button secondary" id="request-draft" disabled>Ask Claude for the review draft</button>
 <button type="button" class="button" id="publish-review" disabled>Create pending review on GitHub</button>
 </header>
@@ -170,6 +176,7 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
   // The branch-review skill removes a finding when a comment says exactly this.
   const DROP_FINDING_TEXT = "Drop this finding.";
   const DRAFT_REQUEST_TEXT = "Write the pull request review draft.";
+  const DRAFT_LANGUAGE_STORAGE_KEY = "review-session-draft-language";
 
   const session = {
     isAlive: true, files: [], state: null, lastStateText: null, pollTimer: null,
@@ -184,6 +191,26 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
       // A browser that blocks storage falls back to the default layout.
       return "split";
     }
+  }
+
+  function readDraftLanguage() {
+    try {
+      return window.localStorage.getItem(DRAFT_LANGUAGE_STORAGE_KEY) || "";
+    } catch {
+      return "";
+    }
+  }
+
+  function saveDraftLanguage(language) {
+    try {
+      window.localStorage.setItem(DRAFT_LANGUAGE_STORAGE_KEY, language);
+    } catch { /* storage blocked */ }
+  }
+
+  // The branch-review skill writes the draft in the language this text names,
+  // and in the language of the findings when it names none.
+  function buildDraftRequestText(language) {
+    return language ? "Write the pull request review draft in " + language + "." : DRAFT_REQUEST_TEXT;
   }
 
   function setViewMode(mode) {
@@ -822,7 +849,8 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     postJson("/finish", {}).then(refreshState).catch(reportFailure);
   });
   findById("request-draft").addEventListener("click", function () {
-    postJson("/messages", { kind: "draft_request", text: DRAFT_REQUEST_TEXT }).then(function () {
+    const language = findById("draft-language").value;
+    postJson("/messages", { kind: "draft_request", text: buildDraftRequestText(language) }).then(function () {
       session.isDraftRequested = true;
       session.requestedDraftVersion = session.state.draft ? session.state.draft.version : null;
       showView("draft");
@@ -837,6 +865,9 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
       updateHeader();
     });
   });
+  findById("draft-language").addEventListener("change", function (event) {
+    saveDraftLanguage(event.target.value);
+  });
   findById("view-split").addEventListener("click", function () {
     setViewMode("split");
   });
@@ -844,6 +875,14 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     setViewMode("unified");
   });
   setViewMode(session.viewMode);
+  const draftLanguageSelect = findById("draft-language");
+  const savedDraftLanguage = readDraftLanguage();
+  const draftLanguages = Array.from(draftLanguageSelect.options).map(function (option) {
+    return option.value;
+  });
+  if (draftLanguages.includes(savedDraftLanguage)) {
+    draftLanguageSelect.value = savedDraftLanguage;
+  }
   findById("tab-review").addEventListener("click", function () {
     showView("review");
   });

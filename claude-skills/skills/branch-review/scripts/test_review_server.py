@@ -194,6 +194,14 @@ class WaitCommandTest(SessionTestCase):
 
         self.assertEqual(json.loads(output.getvalue())["status"], "closed")
 
+    def test_should_print_closed_on_one_line_when_following(self) -> None:
+        output = io.StringIO()
+
+        with contextlib.redirect_stdout(output):
+            main(["wait", str(self.directory), "--follow"])
+
+        self.assertEqual(json.loads(output.getvalue().splitlines()[0])["status"], "closed")
+
 
 class PublishDraftTest(SessionTestCase):
     def test_should_refuse_when_there_is_no_draft(self) -> None:
@@ -293,6 +301,11 @@ class HttpTest(SessionTestCase):
 
     def test_should_serve_the_page(self) -> None:
         self.assertIn("<title>", self.request("/").body)
+
+    def test_should_offer_english_and_japanese_for_the_draft(self) -> None:
+        page = self.request("/").body
+
+        self.assertTrue('<option value="English">' in page and '<option value="Japanese">' in page)
 
     def test_should_offer_split_and_unified_layouts(self) -> None:
         page = self.request("/").body

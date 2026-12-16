@@ -510,7 +510,8 @@ diff and talks to you about it. On the page the user can:
 - click a line number of the diff to comment on that line,
 - comment on the whole review, for example to ask for something you missed,
 - click "Send comments" to send the comments to you together, and
-- click "Ask Claude for the review draft" once the findings look right.
+- pick the language of the draft, and click "Ask Claude for the review draft"
+  once the findings look right.
 
 Keep the session in a `review-session` directory of the scratchpad, next to
 `review.json`, never in the repository. Take `<base>` and `<head>` from the
@@ -527,21 +528,31 @@ URL from its first line of output, `serving http://127.0.0.1:<port>/`. A
 `NOTE` that it found no pull request means the page can discuss the review
 but cannot create one; tell the user.
 
-Then run this command in the background as well, with `timeout: 86400000`:
+Then watch the session with the Monitor tool, with `timeout_ms: 1800000`:
 
 ```bash
-uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.py wait <scratchpad>/review-session
+uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.py wait <scratchpad>/review-session --follow
 ```
 
-The command exits when the user sends something. Do not poll it, and do not
-ask the user to type in the chat; they may still talk to you there, and you
-answer them as usual. Read the JSON it prints:
+The command keeps running and prints one JSON line each time the user sends
+something, so every batch arrives as its own notification and nothing needs
+to be started again between batches. Do not poll it, and do not ask the user
+to type in the chat; they may still talk to you there, and you answer them as
+usual. Read each JSON line:
 
-- `"status": "closed"`: the page is gone. Stop the loop.
+- `"status": "messages"`: handle every message by its `kind`. Reply to each
+  comment, even to a `Drop this finding.`: a comment without a reply comes
+  again when the watch starts again.
+- `"status": "closed"`: the page is gone. The watch ends; do not start it
+  again.
 - `"status": "gone"` (exit status 2): the server died without cleaning up.
   Tell the user, and serve the session again if they still want it.
-- `"status": "messages"`: handle every message by its `kind`, then run the
-  `wait` command again.
+
+The Monitor tool ends a watch after 30 minutes. When it reports that the
+watch expired, start the same command again at once, unless the last line was
+`closed`. Without the Monitor tool, run the command without `--follow` in the
+background, with `timeout: 86400000`; it exits after one batch, so run it
+again after you handle each batch.
 
 | `kind` | What it means | What you do |
 | --- | --- | --- |
@@ -592,7 +603,13 @@ from the same session.
 
 When a `draft_request` arrives, write `<scratchpad>/review-session/draft.json`
 from the findings as they stand in `review.json`, so a finding the user
-dropped never reaches the pull request:
+dropped never reaches the pull request.
+
+Write the draft in the language the request's `text` names, such as
+`Write the pull request review draft in English.` Translate the findings when
+that language differs from the language of `review.json`. When the text names
+no language, write the draft in the language of `review.json`. The draft has
+this shape:
 
 ```json
 {
