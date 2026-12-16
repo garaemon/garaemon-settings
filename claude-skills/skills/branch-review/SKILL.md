@@ -539,7 +539,8 @@ uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.p
 
 The command exits when the user sends something. Do not poll it, and do not
 ask the user to type in the chat; they may still talk to you there, and you
-answer them as usual. Read the JSON it prints:
+answer them as usual. While it runs, the page shows "Claude is listening";
+otherwise it warns the user that nobody listens. Read the JSON it prints:
 
 - `"status": "closed"`: the page is gone. Stop the loop.
 - `"status": "gone"` (exit status 2): the server died without cleaning up.
@@ -553,6 +554,10 @@ answer them as usual. Read the JSON it prints:
   offer to add `"env": { "BASH_MAX_TIMEOUT_MS": "86400000" }` to
   `~/.claude/settings.json`, merged into the existing file. It takes effect
   after Claude Code restarts.
+
+When the user pastes the prompt that the page's "Copy prompt for Claude"
+button copies, run the `wait` command it names in the background, and go on
+with the loop.
 
 | `kind` | What it means | What you do |
 | --- | --- | --- |

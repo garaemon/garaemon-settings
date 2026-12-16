@@ -43,7 +43,8 @@ with no messages, which means the reader approved the change.
 
 Everything is kept as files in DIR, so the three subcommands share no process:
 messages.jsonl (written by serve), replies/ (written by reply), delivered.json
-(written by wait), and server.json and server.log (present while serve runs).
+(written by wait), server.json and server.log (present while serve runs), and
+waiter.json (present while wait runs).
 """
 
 from __future__ import annotations
@@ -51,6 +52,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -58,8 +60,10 @@ import threading
 import time
 import traceback
 import webbrowser
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, is_dataclass
+from enum import Enum
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -76,6 +80,7 @@ REPLY_DIRECTORY_NAME = "replies"
 DELIVERED_NAME = "delivered.json"
 SERVER_INFO_NAME = "server.json"
 SERVER_LOG_NAME = "server.log"
+WAITER_INFO_NAME = "waiter.json"
 
 QUESTION_KIND = "question"
 COMMENT_KIND = "comment"
@@ -110,6 +115,21 @@ DETACH_POLL_SECONDS = 0.1
 DETACH_FLAG = "--detach"
 # `wait` exits with this status when server.json names a process that is gone.
 SERVER_GONE_EXIT_STATUS = 2
+
+
+class ListenerState(str, Enum):
+    """What the page tells the reader about Claude.
+
+    The str base makes json.dumps write the plain value, which the page
+    compares against; enum.StrEnum would need Python 3.11.
+    """
+
+    # A `wait` runs, so whatever the reader sends reaches Claude at once.
+    LISTENING = "listening"
+    # Claude owes a reply to something a `wait` handed it.
+    BUSY = "busy"
+    # Nothing listens; whatever the reader sends waits for the next `wait`.
+    AWAY = "away"
 
 
 @dataclass(frozen=True)
@@ -662,15 +682,54 @@ def run_until_idle(
     return 0
 
 
-def is_server_running(directory: Path) -> bool:
-    """Return whether the serve process that wrote server.json is still alive."""
+def is_recorded_process_alive(info_path: Path) -> bool:
+    """Return whether the process whose pid info_path records is still alive."""
     try:
-        process_id = json.loads((directory / SERVER_INFO_NAME).read_text(encoding="utf-8"))["pid"]
+        process_id = json.loads(info_path.read_text(encoding="utf-8"))["pid"]
         # Signal 0 delivers nothing; the call only checks that the process exists.
         os.kill(process_id, 0)
     except (OSError, ValueError, KeyError, TypeError):
         return False
     return True
+
+
+def is_server_running(directory: Path) -> bool:
+    """Return whether the serve process that wrote server.json is still alive."""
+    return is_recorded_process_alive(directory / SERVER_INFO_NAME)
+
+
+@contextmanager
+def register_waiter(directory: Path) -> Iterator[None]:
+    """Record this process as the `wait` that listens for directory while the block runs."""
+    info_path = directory / WAITER_INFO_NAME
+    info_path.write_text(json.dumps({"pid": os.getpid()}), encoding="utf-8")
+    try:
+        yield
+    finally:
+        info_path.unlink(missing_ok=True)
+
+
+def read_listener_state(directory: Path) -> ListenerState:
+    """Return whether Claude listens, works on what it was handed, or is away."""
+    if is_recorded_process_alive(directory / WAITER_INFO_NAME):
+        return ListenerState.LISTENING
+    delivered_ids = read_delivered_ids(directory)
+    is_reply_owed = any(
+        message.kind in POSTABLE_KINDS
+        and message.id in delivered_ids
+        and not build_reply_path(directory, message.id).exists()
+        for message in read_messages(directory)
+    )
+    return ListenerState.BUSY if is_reply_owed else ListenerState.AWAY
+
+
+def build_wait_command(script: Path, directory: Path) -> str:
+    """Return the shell command that runs `wait` of script on directory.
+
+    script lives in the scripts directory of its skill, whose parent is the
+    uv project the command runs in.
+    """
+    return shlex.join(["uv", "run", "--project", str(script.parent.parent), str(script), "wait", str(directory)])
 
 
 def read_running_url(directory: Path) -> str | None:
@@ -727,18 +786,19 @@ def wait_for_messages(
     A question or comment that has no reply yet is returned again, unless
     handed_ids names it.
     """
-    while True:
-        deliverable = select_deliverable(directory, handed_ids)
-        if deliverable.consumed_ids:
-            mark_delivered(directory, deliverable)
-            return MessagesArrived(review_finished=deliverable.is_review_finished, messages=deliverable.messages)
-        if not (directory / SERVER_INFO_NAME).exists():
-            return ServerClosed()
-        if not is_server_running(directory):
-            return ServerGone(
-                message=f"the server that wrote {SERVER_INFO_NAME} is no longer running; serve the page again",
-            )
-        sleep(WAIT_POLL_SECONDS)
+    with register_waiter(directory):
+        while True:
+            deliverable = select_deliverable(directory, handed_ids)
+            if deliverable.consumed_ids:
+                mark_delivered(directory, deliverable)
+                return MessagesArrived(review_finished=deliverable.is_review_finished, messages=deliverable.messages)
+            if not (directory / SERVER_INFO_NAME).exists():
+                return ServerClosed()
+            if not is_server_running(directory):
+                return ServerGone(
+                    message=f"the server that wrote {SERVER_INFO_NAME} is no longer running; serve the page again",
+                )
+            sleep(WAIT_POLL_SECONDS)
 
 
 def print_wait_result(result: WaitResult) -> int:

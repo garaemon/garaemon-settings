@@ -60,6 +60,8 @@ header h1 { margin: 0; font-size: 1.1em; }
 header .meta { color: var(--text-2); }
 header .spacer { flex: 1; }
 #status { color: var(--text-2); }
+#listener.away { color: var(--danger); }
+#listener { color: var(--text-2); }
 .button {
   padding: 4px 12px; border: 1px solid var(--accent); border-radius: 6px;
   background: var(--accent); color: var(--accent-text); font: inherit; cursor: pointer;
@@ -133,6 +135,8 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
 <span class="meta" id="meta"></span>
 <span class="spacer"></span>
 <span id="status"></span>
+<span id="listener"></span>
+<button type="button" class="button secondary" id="copy-resume-prompt" hidden title="Paste it into the chat with Claude">Copy prompt for Claude</button>
 <span class="view-toggle" role="group" aria-label="Diff layout">
 <button type="button" id="view-split">Split</button>
 <button type="button" id="view-unified">Unified</button>
@@ -801,6 +805,39 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
       : session.isDraftRequested ? "Claude is writing the draft…"
       : awaiting ? "Claude is answering " + awaiting + (awaiting === 1 ? " comment…" : " comments…")
       : "";
+    updateListener();
+  }
+
+  // Claude reads the page only while a `wait` runs, so tell the reader when
+  // nothing listens, and offer a prompt that starts one from the chat.
+  function updateListener() {
+    const listener = session.isAlive ? session.state.listener : null;
+    const label = findById("listener");
+    label.className = listener || "";
+    label.textContent = listener === "listening" ? "Claude is listening"
+      : listener === "away" ? "Claude is not listening"
+      : "";
+    label.title = listener === "away" ? "What you send waits until Claude listens again. Copy the prompt into the chat to wake it." : "";
+    findById("copy-resume-prompt").hidden = listener === null || listener === "listening";
+  }
+
+  function copyResumePrompt() {
+    const button = findById("copy-resume-prompt");
+    const text = session.state.resume_prompt;
+    const showPromptToCopy = function () {
+      window.prompt("Copy this into the chat", text);
+    };
+    const showCopied = function () {
+      button.textContent = "Copied";
+      window.setTimeout(function () {
+        button.textContent = "Copy prompt for Claude";
+      }, 2000);
+    };
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(text).then(showCopied, showPromptToCopy);
+    } else {
+      showPromptToCopy();
+    }
   }
 
   function render() {
@@ -845,6 +882,7 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     }
   }
 
+  findById("copy-resume-prompt").addEventListener("click", copyResumePrompt);
   findById("send-comments").addEventListener("click", function () {
     postJson("/finish", {}).then(refreshState).catch(reportFailure);
   });

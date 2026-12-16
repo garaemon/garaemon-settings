@@ -69,6 +69,7 @@ from serve_walkthrough import (
     DETACH_FLAG,
     DRAFT_REQUEST_KIND,
     FINISH_KIND,
+    ListenerState,
     LOOPBACK_ADDRESS,
     PUBLISHED_KIND,
     REQUEST_READ_TIMEOUT_SECONDS,
@@ -77,12 +78,14 @@ from serve_walkthrough import (
     answer_safely,
     append_message,
     append_posted_message,
+    build_wait_command,
     build_thread,
     describe_post_refusal,
     is_own_host,
     parse_posted_message,
     print_wait_result,
     read_json_body,
+    read_listener_state,
     remove_detach_flag,
     retract_comment,
     run_until_idle,
@@ -209,6 +212,8 @@ class SessionState:
     draft: Union[DraftView, DraftLoadError, None]
     published: Optional[PublishedReview]
     pull_request: Optional[PullRequestTarget]
+    listener: ListenerState
+    resume_prompt: str
 
 
 @dataclass(frozen=True)
@@ -323,6 +328,16 @@ def read_published(directory: Path) -> PublishedReview | None:
     )
 
 
+def build_resume_prompt(directory: Path) -> str:
+    """Return what the user pastes into the chat when Claude stopped listening."""
+    command = build_wait_command(Path(__file__).resolve(), directory.resolve())
+    return (
+        "Comments are waiting on the branch-review page. Run this command in the background "
+        "with timeout 86400000, then handle what it prints as Step 5 of the branch-review skill says:\n\n"
+        + command
+    )
+
+
 def build_state(directory: Path, session: SessionInfo) -> SessionState:
     """Return everything the page polls for: review, conversation, draft and its fate."""
     return SessionState(
@@ -331,6 +346,8 @@ def build_state(directory: Path, session: SessionInfo) -> SessionState:
         draft=build_draft_view(directory),
         published=read_published(directory),
         pull_request=session.pull_request,
+        listener=read_listener_state(directory),
+        resume_prompt=build_resume_prompt(directory),
     )
 
 

@@ -16,7 +16,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 from post_review import DraftReview, PendingReview
 from review_server import (
@@ -39,7 +39,7 @@ from review_server import (
     read_diff_files,
 )
 from json_value import JsonObject, JsonValue
-from serve_walkthrough import COMMENT_KIND, append_message, select_deliverable
+from serve_walkthrough import COMMENT_KIND, ListenerState, append_message, select_deliverable
 
 REVIEW: JsonObject = {
     "title": "Code Review: retry uploads",
@@ -178,6 +178,19 @@ class BuildStateTest(SessionTestCase):
         draft = build_state(self.directory, self.session).draft
 
         self.assertIn("pending", draft.error if isinstance(draft, DraftLoadError) else "")
+
+    def test_should_report_that_claude_is_away_before_any_wait(self) -> None:
+        self.assertEqual(build_state(self.directory, self.session).listener, ListenerState.AWAY)
+
+    def test_should_send_the_listener_state_as_a_plain_string(self) -> None:
+        state_json = json.loads(json.dumps(asdict(build_state(self.directory, self.session))))
+
+        self.assertEqual(state_json["listener"], "away")
+
+    def test_should_offer_a_prompt_that_runs_wait_on_the_session(self) -> None:
+        prompt = build_state(self.directory, self.session).resume_prompt
+
+        self.assertIn(f"review_server.py wait {self.directory.resolve()}", prompt)
 
     def test_should_name_the_pull_request(self) -> None:
         pull_request = build_state(self.directory, self.session).pull_request
