@@ -822,14 +822,19 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
   function copyResumePrompt() {
     const button = findById("copy-resume-prompt");
     const text = session.state.resume_prompt;
+    const showPromptToCopy = function () {
+      window.prompt("Copy this into the chat", text);
+    };
     const showCopied = function () {
       button.textContent = "Copied";
-      window.setTimeout(function () { button.textContent = "Copy prompt for Claude"; }, 2000);
+      window.setTimeout(function () {
+        button.textContent = "Copy prompt for Claude";
+      }, 2000);
     };
     if (navigator.clipboard) {
-      navigator.clipboard.writeText(text).then(showCopied, function () { window.prompt("Copy this into the chat", text); });
+      navigator.clipboard.writeText(text).then(showCopied, showPromptToCopy);
     } else {
-      window.prompt("Copy this into the chat", text);
+      showPromptToCopy();
     }
   }
 
