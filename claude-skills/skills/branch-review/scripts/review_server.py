@@ -83,16 +83,15 @@ from serve_walkthrough import (
     describe_post_refusal,
     is_own_host,
     parse_posted_message,
-    print_wait_result,
     read_json_body,
     read_listener_state,
     remove_detach_flag,
     retract_comment,
     run_until_idle,
+    run_wait,
     send_body,
     send_json,
     start_detached,
-    wait_for_messages,
     write_reply,
 )
 
@@ -570,7 +569,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "serve":
             return serve(args)
         if args.command == "wait":
-            return print_wait_result(wait_for_messages(directory))
+            return run_wait(directory, Path(__file__).resolve())
         if args.command == "check-draft":
             return check_draft(directory)
         write_reply(directory, args.id, Path(args.file).read_text(encoding="utf-8"))

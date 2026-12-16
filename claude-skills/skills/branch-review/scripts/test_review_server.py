@@ -208,6 +208,16 @@ class WaitCommandTest(SessionTestCase):
         self.assertEqual(json.loads(output.getvalue())["status"], "closed")
 
 
+    def test_should_name_the_next_wait_command_with_the_messages(self) -> None:
+        append_message(self.directory, kind=DRAFT_REQUEST_KIND, text="")
+        output = io.StringIO()
+
+        with contextlib.redirect_stdout(output):
+            main(["wait", str(self.directory)])
+
+        self.assertTrue(json.loads(output.getvalue())["next_command"].endswith(f"review_server.py wait {self.directory.resolve()}"))
+
+
 class DetachCommandTest(SessionTestCase):
     def test_should_reuse_a_session_server_that_is_already_running(self) -> None:
         (self.directory / "server.json").write_text(

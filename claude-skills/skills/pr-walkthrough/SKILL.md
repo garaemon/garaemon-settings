@@ -362,9 +362,10 @@ When the command exits, read the JSON that it printed:
 - `"status": "gone"` (exit status 2): the server died without cleaning up,
   for example because its background task was killed. Tell the user, and
   serve the page again if they still want it.
-- `"status": "messages"`: handle every message as described below, then run
-  the `wait` command again. A question or comment you have not replied to
-  comes again from the next `wait`, so reply to each one.
+- `"status": "messages"`: handle every message as described below, then do
+  what `next_step` says: run `next_command` in the background again, with
+  `timeout: 86400000`. A question or comment you have not replied to comes
+  again from the next `wait`, so reply to each one.
 - No JSON, because Claude Code stopped the command at its time limit: the
   page is still served. Run the `wait` command again. Claude Code caps a
   background command at 2 hours unless the user sets `BASH_MAX_TIMEOUT_MS`;

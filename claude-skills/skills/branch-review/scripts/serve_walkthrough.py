@@ -30,7 +30,8 @@ batch Claude never handled is not lost.
 
     {"status": "messages", "review_finished": false, "messages": [
         {"id": "m3", "kind": "question", "text": "...", "path": "src/a.py",
-         "line": 47, "step": 2, "point": "a", "finding": null}]}
+         "line": 47, "step": 2, "point": "a", "finding": null}],
+     "next_command": "uv run ... wait DIR", "next_step": "Reply to every ..."}
     {"status": "closed"}
     {"status": "gone", "message": "..."}
 
@@ -38,8 +39,9 @@ batch Claude never handled is not lost.
 selected, and are null when nothing was; "point" is the id of an approach
 point of a walkthrough, and "finding" the id of a review finding. A comment on
 a deleted line carries "old_line" (its number at the base) instead of "line".
-"review_finished" is true when the batch ends a review round; it can be true
-with no messages, which means the reader approved the change.
+"next_command" is the command that listens again, and "next_step" says when
+to run it. "review_finished" is true when the batch ends a review round; it
+can be true with no messages, which means the reader approved the change.
 
 Everything is kept as files in DIR, so the three subcommands share no process:
 messages.jsonl (written by serve), replies/ (written by reply), delivered.json
@@ -62,7 +64,7 @@ import traceback
 import webbrowser
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, is_dataclass
+from dataclasses import asdict, dataclass, is_dataclass, replace
 from enum import Enum
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -212,6 +214,10 @@ class MessagesArrived:
     review_finished: bool
     messages: tuple[Message, ...]
     status: Literal["messages"] = "messages"
+    # The command line `wait` prints, so the result itself tells Claude to
+    # listen again; the page stays silent until it does.
+    next_command: str | None = None
+    next_step: str | None = None
 
 
 @dataclass(frozen=True)
@@ -801,6 +807,24 @@ def wait_for_messages(
             sleep(WAIT_POLL_SECONDS)
 
 
+NEXT_STEP = (
+    "Reply to every question and comment, then run next_command again in the background "
+    "with timeout 86400000. Until you do, nothing the user sends from the page reaches you."
+)
+
+
+def attach_next_command(result: WaitResult, script: Path, directory: Path) -> WaitResult:
+    """Return result with the command that listens again, when messages arrived."""
+    if not isinstance(result, MessagesArrived):
+        return result
+    return replace(result, next_command=build_wait_command(script, directory.resolve()), next_step=NEXT_STEP)
+
+
+def run_wait(directory: Path, script: Path) -> int:
+    """Run `wait` of script on directory, print the result, and return the exit status."""
+    return print_wait_result(attach_next_command(wait_for_messages(directory), script, directory))
+
+
 def print_wait_result(result: WaitResult) -> int:
     """Print what `wait` found as JSON and return the exit status of the command."""
     print(json.dumps(asdict(result), ensure_ascii=False, indent=2))
@@ -843,7 +867,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "serve":
             return serve(directory, args.port, args.idle_timeout, args.open)
         if args.command == "wait":
-            return print_wait_result(wait_for_messages(directory))
+            return run_wait(directory, Path(__file__).resolve())
         write_reply(directory, args.id, Path(args.file).read_text(encoding="utf-8"))
         print(f"replied to {args.id}")
     except (ValueError, OSError) as error:
