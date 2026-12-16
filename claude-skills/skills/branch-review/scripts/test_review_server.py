@@ -10,6 +10,8 @@ import io
 import json
 import os
 import pathlib
+import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -22,6 +24,7 @@ from post_review import DraftReview, PendingReview
 from review_server import (
     DRAFT_NAME,
     DRAFT_REQUEST_KIND,
+    PAGE_TEMPLATE_PATH,
     PUBLISHED_KIND,
     PUBLISHED_NAME,
     PullRequestTarget,
@@ -108,6 +111,46 @@ class SessionTestCase(unittest.TestCase):
         if state_draft is None:
             raise AssertionError("the draft was not read")
         return state_draft.version
+
+
+# Languages the stub highlight.js claims to know: "el" stands for the alias
+# the page registers for the lisp grammar.
+KNOWN_HIGHLIGHT_LANGUAGES = ["py", "el", "makefile"]
+
+
+def run_select_highlight_language(paths: list[str]) -> list[str]:
+    """Returns what the page's selectHighlightLanguage gives for each path.
+
+    The function is cut out of the served template and run in node against a
+    stub highlight.js, so the test exercises the code the browser runs.
+    """
+    template_text = PAGE_TEMPLATE_PATH.read_text(encoding="utf-8")
+    function_match = re.search(r"\n  function selectHighlightLanguage\(path\) \{\n.*?\n  \}\n", template_text, re.DOTALL)
+    if function_match is None:
+        raise AssertionError("selectHighlightLanguage is missing from the page template")
+    script = (
+        f"const known = {json.dumps(KNOWN_HIGHLIGHT_LANGUAGES)};\n"
+        "const window = { hljs: { getLanguage: (name) => known.includes(name) } };\n"
+        f"{function_match.group(0)}\n"
+        f"console.log(JSON.stringify({json.dumps(paths)}.map(selectHighlightLanguage)));\n"
+    )
+    completed = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+    return json.loads(completed.stdout)
+
+
+@unittest.skipUnless(shutil.which("node"), "node runs the page's JavaScript")
+class SelectHighlightLanguageTest(unittest.TestCase):
+    def test_should_pick_the_language_named_by_the_extension(self) -> None:
+        self.assertEqual(run_select_highlight_language(["scripts/review_server.py"]), ["py"])
+
+    def test_should_pick_the_lisp_alias_for_emacs_lisp_files(self) -> None:
+        self.assertEqual(run_select_highlight_language(["emacs.d/init.el"]), ["el"])
+
+    def test_should_try_an_extensionless_name_in_lower_case(self) -> None:
+        self.assertEqual(run_select_highlight_language(["Makefile"]), ["makefile"])
+
+    def test_should_leave_an_unknown_extension_plain(self) -> None:
+        self.assertEqual(run_select_highlight_language(["notes.unknown"]), [""])
 
 
 class ReadDiffFilesTest(unittest.TestCase):
@@ -298,16 +341,6 @@ class HttpTest(SessionTestCase):
         page = self.request("/").body
 
         self.assertTrue('id="view-split"' in page and 'id="view-unified"' in page)
-
-    def test_should_highlight_each_diff_line_by_the_file_language(self) -> None:
-        page = self.request("/").body
-
-        self.assertIn("window.hljs.highlight(diffLine.text", page)
-
-    def test_should_load_the_lisp_grammar_for_emacs_lisp_files(self) -> None:
-        page = self.request("/").body
-
-        self.assertIn("highlight.js/11.11.1/languages/lisp.min.js", page)
 
     def test_should_serve_the_diff_as_json(self) -> None:
         self.assertEqual(json.loads(self.request("/diff").body), {"files": []})
