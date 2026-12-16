@@ -63,6 +63,7 @@ import webbrowser
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, is_dataclass
+from enum import Enum
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -116,10 +117,19 @@ DETACH_FLAG = "--detach"
 SERVER_GONE_EXIT_STATUS = 2
 
 
-# What the page tells the reader about Claude: "listening" while a `wait`
-# runs, "busy" while Claude owes a reply to something it was handed, and
-# "away" otherwise, when anything the reader sends waits for the next `wait`.
-ListenerState = Literal["listening", "busy", "away"]
+class ListenerState(str, Enum):
+    """What the page tells the reader about Claude.
+
+    The str base makes json.dumps write the plain value, which the page
+    compares against; enum.StrEnum would need Python 3.11.
+    """
+
+    # A `wait` runs, so whatever the reader sends reaches Claude at once.
+    LISTENING = "listening"
+    # Claude owes a reply to something a `wait` handed it.
+    BUSY = "busy"
+    # Nothing listens; whatever the reader sends waits for the next `wait`.
+    AWAY = "away"
 
 
 @dataclass(frozen=True)
@@ -702,7 +712,7 @@ def register_waiter(directory: Path) -> Iterator[None]:
 def read_listener_state(directory: Path) -> ListenerState:
     """Return whether Claude listens, works on what it was handed, or is away."""
     if is_recorded_process_alive(directory / WAITER_INFO_NAME):
-        return "listening"
+        return ListenerState.LISTENING
     delivered_ids = read_delivered_ids(directory)
     is_reply_owed = any(
         message.kind in POSTABLE_KINDS
@@ -710,7 +720,7 @@ def read_listener_state(directory: Path) -> ListenerState:
         and not build_reply_path(directory, message.id).exists()
         for message in read_messages(directory)
     )
-    return "busy" if is_reply_owed else "away"
+    return ListenerState.BUSY if is_reply_owed else ListenerState.AWAY
 
 
 def build_wait_command(script: Path, directory: Path) -> str:
