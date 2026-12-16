@@ -528,31 +528,22 @@ URL from its first line of output, `serving http://127.0.0.1:<port>/`. A
 `NOTE` that it found no pull request means the page can discuss the review
 but cannot create one; tell the user.
 
-Then watch the session with the Monitor tool, with `timeout_ms: 1800000`:
+Then run this command in the background as well, with `timeout: 86400000`:
 
 ```bash
-uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.py wait <scratchpad>/review-session --follow
+uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.py wait <scratchpad>/review-session
 ```
 
-The command keeps running and prints one JSON line each time the user sends
-something, so every batch arrives as its own notification and nothing needs
-to be started again between batches. Do not poll it, and do not ask the user
-to type in the chat; they may still talk to you there, and you answer them as
-usual. Read each JSON line:
+The command exits when the user sends something. Do not poll it, and do not
+ask the user to type in the chat; they may still talk to you there, and you
+answer them as usual. Read the JSON it prints:
 
-- `"status": "messages"`: handle every message by its `kind`. Reply to each
-  comment, even to a `Drop this finding.`: a comment without a reply comes
-  again when the watch starts again.
-- `"status": "closed"`: the page is gone. The watch ends; do not start it
-  again.
+- `"status": "closed"`: the page is gone. Stop the loop.
 - `"status": "gone"` (exit status 2): the server died without cleaning up.
   Tell the user, and serve the session again if they still want it.
-
-The Monitor tool ends a watch after 30 minutes. When it reports that the
-watch expired, start the same command again at once, unless the last line was
-`closed`. Without the Monitor tool, run the command without `--follow` in the
-background, with `timeout: 86400000`; it exits after one batch, so run it
-again after you handle each batch.
+- `"status": "messages"`: handle every message by its `kind`, then run the
+  `wait` command again. A comment you have not replied to comes again from
+  the next `wait`, so reply to each one, even to a `Drop this finding.`.
 
 | `kind` | What it means | What you do |
 | --- | --- | --- |
