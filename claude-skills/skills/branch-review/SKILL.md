@@ -541,7 +541,8 @@ answer them as usual. Read the JSON it prints:
 - `"status": "gone"` (exit status 2): the server died without cleaning up.
   Tell the user, and serve the session again if they still want it.
 - `"status": "messages"`: handle every message by its `kind`, then run the
-  `wait` command again.
+  `wait` command again. A comment you have not replied to comes again from
+  the next `wait`, so reply to each one, even to a `Drop this finding.`.
 
 | `kind` | What it means | What you do |
 | --- | --- | --- |

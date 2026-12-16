@@ -361,7 +361,8 @@ When the command exits, read the JSON that it printed:
   for example because its background task was killed. Tell the user, and
   serve the page again if they still want it.
 - `"status": "messages"`: handle every message as described below, then run
-  the `wait` command again.
+  the `wait` command again. A question or comment you have not replied to
+  comes again from the next `wait`, so reply to each one.
 
 Each message carries `path`, `line`, `step`, and `point`, which name what the
 reader had selected. `point` is the `id` of an approach point. A comment on a

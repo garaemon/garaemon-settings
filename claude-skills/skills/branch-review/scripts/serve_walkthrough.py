@@ -22,7 +22,9 @@ review_server.py reuses the message files and the waiting loop:
         seconds.
 
 A question is delivered as soon as it is sent. Review comments are held until
-the reader clicks "Finish review", then delivered together.
+the reader clicks "Finish review", then delivered together. A question or
+comment that has no reply yet is delivered again by the next `wait`, so a
+batch Claude never handled is not lost.
 
 `wait` prints one of:
 
@@ -299,16 +301,33 @@ def list_finished_ids(messages: Sequence[Message]) -> set[str]:
     return finished
 
 
-def select_deliverable(directory: Path) -> Deliverable:
-    """Return the messages that are ready for Claude and not yet delivered."""
+def is_awaiting_claude(message: Message, directory: Path, delivered_ids: set[str]) -> bool:
+    """Return whether Claude still owes the message something.
+
+    A question or comment stays owed until it has a reply, so a batch that
+    Claude never handled, for example because the turn was interrupted, comes
+    again from the next `wait`. Other kinds are owed until delivered once.
+    """
+    if message.kind in POSTABLE_KINDS:
+        return not build_reply_path(directory, message.id).exists()
+    return message.id not in delivered_ids
+
+
+def select_deliverable(directory: Path, handed_ids: frozenset[str] = frozenset()) -> Deliverable:
+    """Return the messages that are ready for Claude and still awaiting Claude.
+
+    handed_ids names the messages this `wait` process already printed, so a
+    following `wait` does not print an unanswered message twice.
+    """
     messages = read_messages(directory)
     delivered_ids = read_delivered_ids(directory)
     finished_ids = list_finished_ids(messages)
     ready = tuple(
         message
         for message in messages
-        if message.id not in delivered_ids
+        if message.id not in handed_ids
         and (message.kind in IMMEDIATE_KINDS or message.id in finished_ids)
+        and is_awaiting_claude(message, directory, delivered_ids)
     )
     new_finish_ids = tuple(
         message.id
@@ -648,11 +667,17 @@ def is_server_running(directory: Path) -> bool:
 
 
 def wait_for_messages(
-    directory: Path, sleep: Callable[[float], None] = time.sleep
+    directory: Path,
+    sleep: Callable[[float], None] = time.sleep,
+    handed_ids: frozenset[str] = frozenset(),
 ) -> WaitResult:
-    """Block until the reader sends something or the server stops; return the result."""
+    """Block until the reader sends something or the server stops; return the result.
+
+    A question or comment that has no reply yet is returned again, unless
+    handed_ids names it.
+    """
     while True:
-        deliverable = select_deliverable(directory)
+        deliverable = select_deliverable(directory, handed_ids)
         if deliverable.consumed_ids:
             mark_delivered(directory, deliverable)
             return MessagesArrived(review_finished=deliverable.is_review_finished, messages=deliverable.messages)
