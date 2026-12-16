@@ -606,6 +606,13 @@ class MainTest(DirectoryTestCase):
 
         self.assertEqual(json.loads(result.output)["status"], "closed")
 
+    def test_should_name_the_next_wait_command_with_the_messages(self) -> None:
+        self.add(QUESTION_KIND)
+
+        result = self.run_main("wait", str(self.directory))
+
+        self.assertTrue(json.loads(result.output)["next_command"].endswith(f"serve_walkthrough.py wait {self.directory.resolve()}"))
+
     def test_should_exit_with_gone_status_when_server_died(self) -> None:
         (self.directory / SERVER_INFO_NAME).write_text(json.dumps({"pid": start_and_reap()}), encoding="utf-8")
 
