@@ -294,6 +294,11 @@ class HttpTest(SessionTestCase):
     def test_should_serve_the_page(self) -> None:
         self.assertIn("<title>", self.request("/").body)
 
+    def test_should_offer_english_and_japanese_for_the_draft(self) -> None:
+        page = self.request("/").body
+
+        self.assertTrue('<option value="English">' in page and '<option value="Japanese">' in page)
+
     def test_should_offer_split_and_unified_layouts(self) -> None:
         page = self.request("/").body
 

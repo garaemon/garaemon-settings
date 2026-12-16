@@ -510,7 +510,8 @@ diff and talks to you about it. On the page the user can:
 - click a line number of the diff to comment on that line,
 - comment on the whole review, for example to ask for something you missed,
 - click "Send comments" to send the comments to you together, and
-- click "Ask Claude for the review draft" once the findings look right.
+- pick the language of the draft, and click "Ask Claude for the review draft"
+  once the findings look right.
 
 Keep the session in a `review-session` directory of the scratchpad, next to
 `review.json`, never in the repository. Take `<base>` and `<head>` from the
@@ -592,7 +593,13 @@ from the same session.
 
 When a `draft_request` arrives, write `<scratchpad>/review-session/draft.json`
 from the findings as they stand in `review.json`, so a finding the user
-dropped never reaches the pull request:
+dropped never reaches the pull request.
+
+Write the draft in the language the request's `text` names, such as
+`Write the pull request review draft in English.` Translate the findings when
+that language differs from the language of `review.json`. When the text names
+no language, write the draft in the language of `review.json`. The draft has
+this shape:
 
 ```json
 {
