@@ -694,7 +694,7 @@ def wait_for_messages(
 
 def follow_messages(
     directory: Path,
-    emit: Callable[[WaitResult], None],
+    emit: Callable[[WaitResult], object],
     sleep: Callable[[float], None] = time.sleep,
 ) -> WaitResult:
     """Emit every batch the reader sends until the server stops; return how it stopped.

@@ -310,9 +310,13 @@ class FollowMessagesTest(DirectoryTestCase):
         self.assertEqual(self.list_emitted_texts(), ["Why 3?"])
 
     def test_should_emit_a_question_sent_while_following(self) -> None:
-        sleeps = iter([lambda: self.add(QUESTION_KIND, "Why 3?"), lambda: self.stop_server(0)])
+        def send_question_then_stop(seconds: float) -> None:
+            if read_messages(self.directory):
+                self.stop_server(seconds)
+            else:
+                self.add(QUESTION_KIND, "Why 3?")
 
-        follow_messages(self.directory, emit=self.emitted.append, sleep=lambda seconds: next(sleeps)())
+        follow_messages(self.directory, emit=self.emitted.append, sleep=send_question_then_stop)
 
         self.assertEqual(self.list_emitted_texts(), ["Why 3?"])
 
