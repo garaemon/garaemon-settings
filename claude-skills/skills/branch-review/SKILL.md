@@ -515,20 +515,23 @@ diff and talks to you about it. On the page the user can:
 
 Keep the session in a `review-session` directory of the scratchpad, next to
 `review.json`, never in the repository. Take `<base>` and `<head>` from the
-first word of `from:` and `to:` in the `review range` block. Run this command
-**in the background** (`run_in_background: true`) with `timeout: 86400000`:
+first word of `from:` and `to:` in the `review range` block. Start the server
+with this command. It is not a background command: `--detach` serves from a
+process of its own and returns once the page is up, so Claude Code's limit on
+background commands cannot stop the page.
 
 ```bash
-uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.py serve <scratchpad>/review-session --review <scratchpad>/review.json --base <base> --head <head> --open
+uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.py serve <scratchpad>/review-session --review <scratchpad>/review.json --base <base> --head <head> --open --detach
 ```
 
-The command opens the page in the default browser and serves it on
-`127.0.0.1` until the page has been closed for 30 minutes. Tell the user the
-URL from its first line of output, `serving http://127.0.0.1:<port>/`. A
-`NOTE` that it found no pull request means the page can discuss the review
-but cannot create one; tell the user.
+The server opens the page in the default browser and serves it on
+`127.0.0.1` until the page has been closed for 30 minutes. Running the command
+again while it serves reuses the server. Tell the user the URL from the line
+`serving http://127.0.0.1:<port>/`. A `NOTE` that it found no pull request
+means the page can discuss the review but cannot create one; tell the user.
 
-Then run this command in the background as well, with `timeout: 86400000`:
+Then listen for the user. Run this command **in the background**
+(`run_in_background: true`) with `timeout: 86400000`:
 
 ```bash
 uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.py wait <scratchpad>/review-session
@@ -544,6 +547,12 @@ answer them as usual. Read the JSON it prints:
 - `"status": "messages"`: handle every message by its `kind`, then run the
   `wait` command again. A comment you have not replied to comes again from
   the next `wait`, so reply to each one, even to a `Drop this finding.`.
+- No JSON, because Claude Code stopped the command at its time limit: the
+  page is still served. Run the `wait` command again. Claude Code caps a
+  background command at 2 hours unless the user sets `BASH_MAX_TIMEOUT_MS`;
+  offer to add `"env": { "BASH_MAX_TIMEOUT_MS": "86400000" }` to
+  `~/.claude/settings.json`, merged into the existing file. It takes effect
+  after Claude Code restarts.
 
 | `kind` | What it means | What you do |
 | --- | --- | --- |
