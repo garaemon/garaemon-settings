@@ -32,9 +32,11 @@ from serve_walkthrough import (
     SERVER_GONE_EXIT_STATUS,
     SERVER_INFO_NAME,
     MessagesArrived,
+    WaitResult,
     append_message,
     build_thread,
     create_server,
+    follow_messages,
     mark_delivered,
     read_messages,
     retract_comment,
@@ -132,11 +134,39 @@ class SelectDeliverableTest(DirectoryTestCase):
 
         self.assertTrue(select_deliverable(self.directory).is_review_finished)
 
-    def test_should_not_deliver_a_message_twice(self) -> None:
-        self.add(QUESTION_KIND)
+    def test_should_not_deliver_an_answered_question_again(self) -> None:
+        question_id = self.add(QUESTION_KIND)
         mark_delivered(self.directory, select_deliverable(self.directory))
+        write_reply(self.directory, question_id, "Because.")
 
         self.assertEqual(self.list_deliverable_ids(), [])
+
+    def test_should_deliver_an_unanswered_question_again(self) -> None:
+        question_id = self.add(QUESTION_KIND)
+        mark_delivered(self.directory, select_deliverable(self.directory))
+
+        self.assertEqual(self.list_deliverable_ids(), [question_id])
+
+    def test_should_deliver_an_unanswered_comment_again(self) -> None:
+        comment_id = self.add(COMMENT_KIND)
+        self.add(FINISH_KIND)
+        mark_delivered(self.directory, select_deliverable(self.directory))
+
+        self.assertEqual(self.list_deliverable_ids(), [comment_id])
+
+    def test_should_not_redeliver_a_finished_review(self) -> None:
+        self.add(COMMENT_KIND)
+        self.add(FINISH_KIND)
+        mark_delivered(self.directory, select_deliverable(self.directory))
+
+        self.assertFalse(select_deliverable(self.directory).is_review_finished)
+
+    def test_should_skip_messages_already_handed_over(self) -> None:
+        question_id = self.add(QUESTION_KIND)
+
+        deliverable = select_deliverable(self.directory, frozenset({question_id}))
+
+        self.assertEqual(deliverable.messages, ())
 
     def test_should_not_report_a_finish_twice(self) -> None:
         self.add(FINISH_KIND)
@@ -229,10 +259,11 @@ class WaitForMessagesTest(DirectoryTestCase):
 
         self.assertEqual(result.messages[0].text if isinstance(result, MessagesArrived) else None, "Why 3?")
 
-    def test_should_not_return_the_same_question_again(self) -> None:
-        self.add(QUESTION_KIND)
+    def test_should_not_return_an_answered_question_again(self) -> None:
+        question_id = self.add(QUESTION_KIND)
         self.write_server_info(os.getpid())
         wait_for_messages(self.directory, sleep=lambda seconds: None)
+        write_reply(self.directory, question_id, "Because.")
         (self.directory / SERVER_INFO_NAME).unlink()
 
         result = wait_for_messages(self.directory, sleep=lambda seconds: None)
@@ -252,6 +283,47 @@ class WaitForMessagesTest(DirectoryTestCase):
         result = wait_for_messages(self.directory, sleep=lambda seconds: None)
 
         self.assertEqual(result.status, "gone")
+
+
+class FollowMessagesTest(DirectoryTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.emitted: list[WaitResult] = []
+        (self.directory / SERVER_INFO_NAME).write_text(json.dumps({"pid": os.getpid()}), encoding="utf-8")
+
+    def stop_server(self, seconds: float) -> None:
+        (self.directory / SERVER_INFO_NAME).unlink()
+
+    def list_emitted_texts(self) -> list[str]:
+        return [
+            message.text
+            for result in self.emitted
+            if isinstance(result, MessagesArrived)
+            for message in result.messages
+        ]
+
+    def test_should_emit_an_unanswered_question_once(self) -> None:
+        self.add(QUESTION_KIND, "Why 3?")
+
+        follow_messages(self.directory, emit=self.emitted.append, sleep=self.stop_server)
+
+        self.assertEqual(self.list_emitted_texts(), ["Why 3?"])
+
+    def test_should_emit_a_question_sent_while_following(self) -> None:
+        def send_question_then_stop(seconds: float) -> None:
+            if read_messages(self.directory):
+                self.stop_server(seconds)
+            else:
+                self.add(QUESTION_KIND, "Why 3?")
+
+        follow_messages(self.directory, emit=self.emitted.append, sleep=send_question_then_stop)
+
+        self.assertEqual(self.list_emitted_texts(), ["Why 3?"])
+
+    def test_should_return_closed_once_the_server_stops(self) -> None:
+        result = follow_messages(self.directory, emit=self.emitted.append, sleep=self.stop_server)
+
+        self.assertEqual(result.status, "closed")
 
 
 class HttpTest(DirectoryTestCase):
@@ -518,6 +590,14 @@ class MainTest(DirectoryTestCase):
         result = self.run_main("wait", str(self.directory))
 
         self.assertEqual(json.loads(result.output)["status"], "closed")
+
+    def test_should_print_one_json_line_per_batch_when_following(self) -> None:
+        self.add(QUESTION_KIND, "Why 3?")
+
+        result = self.run_main("wait", str(self.directory), "--follow")
+
+        statuses = [json.loads(line)["status"] for line in result.output.splitlines()]
+        self.assertEqual(statuses, ["messages", "closed"])
 
     def test_should_exit_with_gone_status_when_server_died(self) -> None:
         (self.directory / SERVER_INFO_NAME).write_text(json.dumps({"pid": start_and_reap()}), encoding="utf-8")

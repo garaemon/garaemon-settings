@@ -194,6 +194,14 @@ class WaitCommandTest(SessionTestCase):
 
         self.assertEqual(json.loads(output.getvalue())["status"], "closed")
 
+    def test_should_print_closed_on_one_line_when_following(self) -> None:
+        output = io.StringIO()
+
+        with contextlib.redirect_stdout(output):
+            main(["wait", str(self.directory), "--follow"])
+
+        self.assertEqual(json.loads(output.getvalue().splitlines()[0])["status"], "closed")
+
 
 class PublishDraftTest(SessionTestCase):
     def test_should_refuse_when_there_is_no_draft(self) -> None:
