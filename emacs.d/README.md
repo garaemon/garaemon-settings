@@ -256,6 +256,18 @@ The fetch and the commit chain run as asynchronous git processes:
   commits stop and the buffer shows a chain that never reported back,
   `M-x my-org-git-sync-reset` lets the next save start one again.
 
+The auto commit runs only after a save in Emacs, so files that coding agents
+write wait for the next save. `scripts/sync-org.sh` at the repository root
+commits, rebases, and pushes the Org repository whoever wrote it. Run
+`scripts/install-org-sync.sh` once per machine to run the sync every five
+minutes:
+
+- On macOS, the script loads a launchd agent that logs to
+  `~/Library/Logs/org-sync.log`.
+- On Linux, the script enables the `org-sync.timer` systemd user timer.
+- A rebase conflict is aborted and shown as a desktop notification. Resolve
+  it by hand; the sync fails until then.
+
 ## Excalidraw Drawings
 
 `C-c n e` in an Org buffer creates a drawing under
