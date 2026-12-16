@@ -243,6 +243,9 @@ The fetch and the commit chain run as asynchronous git processes:
   mode, so a credential prompt fails instead of freezing Emacs.
 - The `GIT_SSH_COMMAND` the module sets takes precedence over `GIT_SSH` and
   `core.sshCommand`, so pick a key for the Org remote in `~/.ssh/config`.
+  Run `scripts/setup-org-deploy-key.sh` at the repository root once per
+  machine to do so. The script gives the remote a deploy key that works
+  without the 1Password SSH agent.
 - A command that outlives `my-org-git-sync-command-timeout` gets a SIGINT,
   and a SIGKILL `my-org-git-sync-kill-grace-period` seconds later.
 - A save that lands while a chain runs starts another chain when that chain
