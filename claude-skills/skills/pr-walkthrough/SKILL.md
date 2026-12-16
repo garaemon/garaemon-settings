@@ -344,25 +344,33 @@ together with two or three sentences on what the change does.
 
 ### Step 5: Wait for the reader
 
-Run this command **in the background** as well, with `timeout: 86400000`:
+Watch the page with the Monitor tool, with `timeout_ms: 1800000`:
 
 ```bash
-uv run --project ${CLAUDE_SKILL_DIR}/../branch-review ${CLAUDE_SKILL_DIR}/../branch-review/scripts/serve_walkthrough.py wait <dir>
+uv run --project ${CLAUDE_SKILL_DIR}/../branch-review ${CLAUDE_SKILL_DIR}/../branch-review/scripts/serve_walkthrough.py wait <dir> --follow
 ```
 
-The command exits when the reader sends something. Do not poll it, and do not
-ask the user to type anything in the chat. The user may also keep talking to
-you in the chat while it waits; answer them as usual.
+The command keeps running and prints one JSON line each time the reader sends
+something, so every batch arrives as its own notification. Do not poll it, and
+do not ask the user to type anything in the chat. The user may also keep
+talking to you in the chat while it waits; answer them as usual.
 
-When the command exits, read the JSON that it printed:
+Read each JSON line:
 
-- `"status": "closed"`: the page is gone. Stop the loop.
+- `"status": "messages"`: handle every message as described below. Reply to
+  each question and comment: one without a reply comes again when the watch
+  starts again.
+- `"status": "closed"`: the page is gone. The watch ends; do not start it
+  again.
 - `"status": "gone"` (exit status 2): the server died without cleaning up,
   for example because its background task was killed. Tell the user, and
   serve the page again if they still want it.
-- `"status": "messages"`: handle every message as described below, then run
-  the `wait` command again. A question or comment you have not replied to
-  comes again from the next `wait`, so reply to each one.
+
+The Monitor tool ends a watch after 30 minutes. When it reports that the
+watch expired, start the same command again at once, unless the last line was
+`closed`. Without the Monitor tool, run the command without `--follow` in the
+background, with `timeout: 86400000`; it exits after one batch, so run it
+again after you handle each batch.
 
 Each message carries `path`, `line`, `step`, and `point`, which name what the
 reader had selected. `point` is the `id` of an approach point. A comment on a

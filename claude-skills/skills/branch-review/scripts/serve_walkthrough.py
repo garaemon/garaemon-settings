@@ -16,6 +16,8 @@ review_server.py reuses the message files and the waiting loop:
         exit. Prints {"status": "closed"} once the server has stopped, or
         {"status": "gone"} and exits with status 2 when the server died
         without cleaning up.
+        With --follow, print each batch as one JSON line and keep waiting;
+        the last line is "closed" or "gone".
 
     serve_walkthrough.py reply DIR --id m3 --file reply.md
         Attach a markdown reply to message m3. The page shows it within a few
@@ -690,10 +692,41 @@ def wait_for_messages(
         sleep(WAIT_POLL_SECONDS)
 
 
-def print_wait_result(result: WaitResult) -> int:
-    """Print what `wait` found as JSON and return the exit status of the command."""
-    print(json.dumps(asdict(result), ensure_ascii=False, indent=2))
+def follow_messages(
+    directory: Path,
+    emit: Callable[[WaitResult], None],
+    sleep: Callable[[float], None] = time.sleep,
+) -> WaitResult:
+    """Emit every batch the reader sends until the server stops; return how it stopped.
+
+    Each unanswered message is emitted once per call, so a watcher that
+    restarts hands over what the previous one left unanswered.
+    """
+    handed_ids: frozenset[str] = frozenset()
+    while True:
+        result = wait_for_messages(directory, sleep, handed_ids)
+        if not isinstance(result, MessagesArrived):
+            return result
+        emit(result)
+        handed_ids = handed_ids | {message.id for message in result.messages}
+
+
+def print_wait_result(result: WaitResult, is_compact: bool = False) -> int:
+    """Print what `wait` found as JSON and return the exit status of the command.
+
+    is_compact prints the JSON on one line, which a line-based watcher such as
+    Claude Code's Monitor tool turns into one event.
+    """
+    print(json.dumps(asdict(result), ensure_ascii=False, indent=None if is_compact else 2), flush=True)
     return SERVER_GONE_EXIT_STATUS if isinstance(result, ServerGone) else 0
+
+
+def run_wait(directory: Path, is_following: bool) -> int:
+    """Run the `wait` command, once or until the server stops; return the exit status."""
+    if not is_following:
+        return print_wait_result(wait_for_messages(directory))
+    final_result = follow_messages(directory, emit=lambda result: print_wait_result(result, is_compact=True))
+    return print_wait_result(final_result, is_compact=True)
 
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -712,6 +745,10 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     serve_parser.add_argument("--open", action="store_true", help="open the page in the browser")
     wait_parser = subparsers.add_parser("wait", help="block until the reader sends something")
     wait_parser.add_argument("directory", help="directory the page is served from")
+    wait_parser.add_argument(
+        "--follow", action="store_true",
+        help="print each batch as one JSON line and keep waiting until the server stops",
+    )
     reply_parser = subparsers.add_parser("reply", help="reply to a question or comment")
     reply_parser.add_argument("directory", help="directory the page is served from")
     reply_parser.add_argument("--id", required=True, help="id of the message, as wait printed it")
@@ -726,7 +763,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "serve":
             return serve(directory, args.port, args.idle_timeout, args.open)
         if args.command == "wait":
-            return print_wait_result(wait_for_messages(directory))
+            return run_wait(directory, args.follow)
         write_reply(directory, args.id, Path(args.file).read_text(encoding="utf-8"))
         print(f"replied to {args.id}")
     except (ValueError, OSError) as error:
