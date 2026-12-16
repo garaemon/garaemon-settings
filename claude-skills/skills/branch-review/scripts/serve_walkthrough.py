@@ -43,7 +43,7 @@ with no messages, which means the reader approved the change.
 
 Everything is kept as files in DIR, so the three subcommands share no process:
 messages.jsonl (written by serve), replies/ (written by reply), delivered.json
-(written by wait) and server.json (present while serve runs).
+(written by wait), and server.json and server.log (present while serve runs).
 """
 
 from __future__ import annotations
