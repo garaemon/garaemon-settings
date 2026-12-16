@@ -144,6 +144,7 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
 <option value="Japanese">Draft: Japanese</option>
 </select>
 <button type="button" class="button secondary" id="request-draft" disabled>Ask Claude for the review draft</button>
+<button type="button" class="button" id="publish-review" disabled>Create pending review on GitHub</button>
 </header>
 <div class="layout">
 <nav>
@@ -179,7 +180,7 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
 
   const session = {
     isAlive: true, files: [], state: null, lastStateText: null, pollTimer: null,
-    isDraftRequested: false, requestedDraftVersion: null, seenDraftVersion: null,
+    isDraftRequested: false, isPublishing: false, requestedDraftVersion: null, seenDraftVersion: null,
     openComposeKey: null, viewMode: readViewMode(),
   };
 
@@ -704,7 +705,17 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     return box;
   }
 
-  function buildPublishBox(draft) {
+  // Returns why the draft cannot become a pending review yet, or "" when it can.
+  function findPublishBlocker() {
+    const draft = session.state.draft;
+    return !session.state.pull_request ? "This branch has no pull request, so there is nowhere to create the review."
+      : !draft ? "Ask Claude for the review draft first."
+      : draft.error ? "Fix the draft first."
+      : countPending() ? "Send or delete your unsent comments first."
+      : "";
+  }
+
+  function buildPublishBox() {
     const box = createElement("section", "box");
     const published = session.state.published;
     if (published) {
@@ -720,24 +731,9 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     }
     box.appendChild(createElement("h2", "", "Create the pending review"));
     const pullRequest = session.state.pull_request;
-    const reason = !pullRequest ? "This branch has no pull request, so there is nowhere to create the review."
-      : draft.error ? "Fix the draft first."
-      : countPending() ? "Send or delete your unsent comments first."
-      : "";
-    box.appendChild(createElement("p", "", reason || "The comments above go to " + pullRequest.repository + "#" + pullRequest.number +
-      " as a pending review. Nobody else sees them until you submit the review on GitHub."));
-    const button = createElement("button", "button", "Create pending review on GitHub");
-    button.type = "button";
-    button.disabled = Boolean(reason) || !session.isAlive;
-    button.addEventListener("click", function () {
-      button.disabled = true;
-      button.textContent = "Creating…";
-      postJson("/publish", { draft_version: draft.version }).then(refreshState).catch(function (error) {
-        button.textContent = "Create pending review on GitHub";
-        reportFailure(error);
-      });
-    });
-    box.appendChild(button);
+    const blocker = findPublishBlocker();
+    box.appendChild(createElement("p", "", blocker || "The comments below go to " + pullRequest.repository + "#" + pullRequest.number +
+      " as a pending review when you click “Create pending review on GitHub” at the top. Nobody else sees them until you submit the review on GitHub."));
     return box;
   }
 
@@ -750,6 +746,7 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
         : "No draft yet. When the findings look right, click “Ask Claude for the review draft”."));
       return;
     }
+    view.appendChild(buildPublishBox());
     if (draft.error) {
       view.appendChild(createElement("p", "error", "The draft cannot be used: " + draft.error));
     } else {
@@ -765,7 +762,6 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
       const note = createElement("p", "meta", "To change the draft, comment on the findings or the whole review in the Findings tab, send the comments, and ask for the draft again.");
       view.appendChild(note);
     }
-    view.appendChild(buildPublishBox(draft));
   }
 
   function showView(name) {
@@ -787,6 +783,12 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     const draftButton = findById("request-draft");
     draftButton.disabled = !session.isAlive || pending > 0 || session.isDraftRequested || Boolean(session.state.published);
     draftButton.title = pending ? "Send your comments first" : "";
+    const publishButton = findById("publish-review");
+    const publishBlocker = findPublishBlocker();
+    publishButton.hidden = Boolean(session.state.published);
+    publishButton.disabled = Boolean(publishBlocker) || !session.isAlive || session.isPublishing;
+    publishButton.title = publishBlocker;
+    publishButton.textContent = session.isPublishing ? "Creating…" : "Create pending review on GitHub";
     const draft = session.state.draft;
     if (session.isDraftRequested && draft && draft.version !== session.requestedDraftVersion) {
       session.isDraftRequested = false;
@@ -811,9 +813,9 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
 
   function refreshState() {
     if (!session.isAlive) {
-      return;
+      return Promise.resolve();
     }
-    fetch("/state").then(function (response) {
+    return fetch("/state").then(function (response) {
       return response.ok ? response.text() : null;
     }).then(function (text) {
       if (text === null || text === session.lastStateText) {
@@ -854,6 +856,14 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
       showView("draft");
       render();
     }).catch(reportFailure);
+  });
+  findById("publish-review").addEventListener("click", function () {
+    session.isPublishing = true;
+    updateHeader();
+    postJson("/publish", { draft_version: session.state.draft.version }).then(refreshState).catch(reportFailure).then(function () {
+      session.isPublishing = false;
+      updateHeader();
+    });
   });
   findById("draft-language").addEventListener("change", function (event) {
     saveDraftLanguage(event.target.value);
