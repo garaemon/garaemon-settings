@@ -542,12 +542,13 @@ ask the user to type in the chat; they may still talk to you there, and you
 answer them as usual. While it runs, the page shows "Claude is listening";
 otherwise it warns the user that nobody listens. Read the JSON it prints:
 
+- `"status": "messages"`: handle every message by its `kind`, then do what
+  `next_step` says: run `next_command` in the background again, with
+  `timeout: 86400000`. Reply to each comment, even to a `Drop this finding.`:
+  a comment without a reply comes again from the next `wait`.
 - `"status": "closed"`: the page is gone. Stop the loop.
 - `"status": "gone"` (exit status 2): the server died without cleaning up.
   Tell the user, and serve the session again if they still want it.
-- `"status": "messages"`: handle every message by its `kind`, then run the
-  `wait` command again. A comment you have not replied to comes again from
-  the next `wait`, so reply to each one, even to a `Drop this finding.`.
 - No JSON, because Claude Code stopped the command at its time limit: the
   page is still served. Run the `wait` command again. Claude Code caps a
   background command at 2 hours unless the user sets `BASH_MAX_TIMEOUT_MS`;
