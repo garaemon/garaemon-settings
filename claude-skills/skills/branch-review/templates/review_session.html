@@ -878,6 +878,8 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
   });
 
   function startSession() {
+    // Map the "el" extension to the lisp grammar: highlight.js ships no Emacs
+    // Lisp grammar, and selectHighlightLanguage() looks names up as aliases.
     if (window.hljs && window.hljs.getLanguage("lisp")) {
       window.hljs.registerAliases(["el", "elisp", "emacs-lisp"], { languageName: "lisp" });
     }
