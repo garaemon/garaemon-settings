@@ -1,11 +1,13 @@
-"""Tests for scripts/sync-org.sh.
+"""Tests for scripts/sync_org.py.
 
 Each test builds a bare remote and two clones of it, one per simulated
 machine, so a sync can meet commits that another machine pushed.
 """
 
+import fcntl
 import os
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,7 +15,7 @@ import pytest
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SYNC_SCRIPT = REPO_ROOT / "scripts" / "sync-org.sh"
+SYNC_SCRIPT = REPO_ROOT / "scripts" / "sync_org.py"
 
 
 @dataclass(frozen=True)
@@ -68,7 +70,7 @@ def machines(tmp_path: Path) -> Machines:
 
 def run_sync(repo: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["bash", str(SYNC_SCRIPT), "--org-dir", str(repo), "--no-notify"],
+        [sys.executable, str(SYNC_SCRIPT), "--org-dir", str(repo), "--no-notify"],
         env=os.environ.copy(),
         capture_output=True,
         text=True,
@@ -138,22 +140,17 @@ def test_should_abort_rebase_on_conflict(machines: Machines) -> None:
 
 
 def test_should_skip_while_another_sync_holds_lock(machines: Machines) -> None:
-    lock_dir = machines.local / ".git" / "sync-org.lock"
-    lock_dir.mkdir()
-    (lock_dir / "pid").write_text(f"{os.getpid()}\n")
     (machines.local / "daily.org").write_text("* Today\n")
 
-    run_sync(machines.local)
+    with (machines.local / ".git" / "sync-org.lock").open("w") as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        run_sync(machines.local)
 
     assert run_git(machines.local, "status", "--porcelain") == "?? daily.org"
 
 
-def test_should_take_over_lock_of_dead_process(machines: Machines) -> None:
-    lock_dir = machines.local / ".git" / "sync-org.lock"
-    lock_dir.mkdir()
-    dead_process = subprocess.Popen(["true"])
-    dead_process.wait()
-    (lock_dir / "pid").write_text(f"{dead_process.pid}\n")
+def test_should_sync_when_lock_file_is_left_unlocked(machines: Machines) -> None:
+    (machines.local / ".git" / "sync-org.lock").write_text("")
     (machines.local / "daily.org").write_text("* Today\n")
 
     run_sync(machines.local)
@@ -172,4 +169,5 @@ def test_should_exit_zero_after_sync(machines: Machines) -> None:
 def test_should_release_lock_after_sync(machines: Machines) -> None:
     run_sync(machines.local)
 
-    assert not (machines.local / ".git" / "sync-org.lock").exists()
+    with (machines.local / ".git" / "sync-org.lock").open("w") as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)

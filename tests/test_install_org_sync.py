@@ -1,134 +1,147 @@
-"""Tests for scripts/install-org-sync.sh.
+"""Tests for scripts/install_org_sync.py.
 
-Stubs of uname, launchctl, and systemctl on PATH select the platform and
-record the calls, so no test registers a real job.
+The tests import the script and hand each installer a recorder in place of
+launchctl and systemctl, so no test registers a real job.
 """
 
-import os
+import importlib.util
 import plistlib
-import subprocess
-from dataclasses import dataclass
-from enum import Enum
+import sys
+from collections.abc import Sequence
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-INSTALL_SCRIPT = REPO_ROOT / "scripts" / "install-org-sync.sh"
-SYNC_SCRIPT = REPO_ROOT / "scripts" / "sync-org.sh"
+INSTALL_SCRIPT = REPO_ROOT / "scripts" / "install_org_sync.py"
+SYNC_COMMAND = ["/opt/uv", "run", "--script", "/repo/scripts/sync_org.py",
+                "--org-dir", "/home/user/org"]
 PLIST_NAME = "com.github.garaemon.org-sync.plist"
 
 
-class Platform(Enum):
-    MACOS = "Darwin"
-    LINUX = "Linux"
+class CommandRecorder:
+    def __init__(self) -> None:
+        self.commands: list[list[str]] = []
+
+    def run(self, command: Sequence[str]) -> None:
+        self.commands.append(list(command))
 
 
-@dataclass(frozen=True)
-class InstallEnvironment:
-    home: Path
-    org_dir: Path
-    call_log: Path
-    env: dict[str, str]
-
-
-def write_stub(stub_dir: Path, name: str, body: str) -> None:
-    stub = stub_dir / name
-    stub.write_text(f"#!/bin/bash\n{body}\n")
-    stub.chmod(0o755)
-
-
-def prepare_environment(tmp_path: Path, platform: Platform) -> InstallEnvironment:
-    home = tmp_path / "home"
-    home.mkdir()
-    org_dir = tmp_path / "org"
-    org_dir.mkdir()
-    stub_dir = tmp_path / "bin"
-    stub_dir.mkdir()
-    call_log = tmp_path / "calls"
-    call_log.touch()
-    write_stub(stub_dir, "uname", f"echo {platform.value}")
-    for command in ("launchctl", "systemctl"):
-        write_stub(stub_dir, command, f'echo "{command} $*" >> "{call_log}"')
-    env = os.environ.copy()
-    env["HOME"] = str(home)
-    env["PATH"] = f"{stub_dir}{os.pathsep}{env['PATH']}"
-    return InstallEnvironment(home, org_dir, call_log, env)
-
-
-def run_install(environment: InstallEnvironment) -> None:
-    subprocess.run(
-        ["bash", str(INSTALL_SCRIPT), "--org-dir", str(environment.org_dir)],
-        env=environment.env,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
+def load_install_module() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("install_org_sync", INSTALL_SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["install_org_sync"] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 @pytest.fixture
-def macos(tmp_path: Path) -> InstallEnvironment:
-    return prepare_environment(tmp_path, Platform.MACOS)
+def install_module() -> ModuleType:
+    return load_install_module()
 
 
-@pytest.fixture
-def linux(tmp_path: Path) -> InstallEnvironment:
-    return prepare_environment(tmp_path, Platform.LINUX)
-
-
-def read_plist(environment: InstallEnvironment) -> dict[str, object]:
-    plist_path = environment.home / "Library" / "LaunchAgents" / PLIST_NAME
-    with plist_path.open("rb") as plist_file:
+def read_plist(home: Path) -> dict[str, object]:
+    with (home / "Library" / "LaunchAgents" / PLIST_NAME).open("rb") as plist_file:
         return plistlib.load(plist_file)
 
 
-def test_should_run_sync_script_from_launch_agent(
-    macos: InstallEnvironment,
-) -> None:
-    run_install(macos)
+def test_should_build_sync_command_with_uv(install_module: ModuleType) -> None:
+    command = install_module.build_sync_command(
+        Path("/opt/uv"), Path("/repo/scripts/sync_org.py"), Path("/home/user/org"))
 
-    assert read_plist(macos)["ProgramArguments"] == [
-        "/bin/bash", str(SYNC_SCRIPT), "--org-dir", str(macos.org_dir)]
+    assert command == SYNC_COMMAND
+
+
+def test_should_run_sync_command_from_launch_agent(
+    install_module: ModuleType, tmp_path: Path,
+) -> None:
+    install_module.install_launch_agent(tmp_path, SYNC_COMMAND, CommandRecorder().run)
+
+    assert read_plist(tmp_path)["ProgramArguments"] == SYNC_COMMAND
 
 
 def test_should_run_launch_agent_every_five_minutes(
-    macos: InstallEnvironment,
+    install_module: ModuleType, tmp_path: Path,
 ) -> None:
-    run_install(macos)
+    install_module.install_launch_agent(tmp_path, SYNC_COMMAND, CommandRecorder().run)
 
-    assert read_plist(macos)["StartInterval"] == 300
-
-
-def test_should_bootstrap_launch_agent(macos: InstallEnvironment) -> None:
-    run_install(macos)
-
-    plist_path = macos.home / "Library" / "LaunchAgents" / PLIST_NAME
-    assert f"launchctl bootstrap gui/{os.getuid()} {plist_path}" in (
-        macos.call_log.read_text().splitlines())
+    assert read_plist(tmp_path)["StartInterval"] == 300
 
 
-def test_should_run_sync_script_from_systemd_service(
-    linux: InstallEnvironment,
+def test_should_bootstrap_launch_agent(
+    install_module: ModuleType, tmp_path: Path,
 ) -> None:
-    run_install(linux)
+    recorder = CommandRecorder()
 
-    service = linux.home / ".config" / "systemd" / "user" / "org-sync.service"
-    assert (f"ExecStart=/bin/bash {SYNC_SCRIPT} --org-dir {linux.org_dir}"
-            in service.read_text().splitlines())
+    install_module.install_launch_agent(tmp_path, SYNC_COMMAND, recorder.run)
+
+    plist_path = tmp_path / "Library" / "LaunchAgents" / PLIST_NAME
+    assert recorder.commands[-1][:2] == ["launchctl", "bootstrap"]
+    assert recorder.commands[-1][-1] == str(plist_path)
+
+
+def test_should_run_sync_command_from_systemd_service(
+    install_module: ModuleType, tmp_path: Path,
+) -> None:
+    install_module.install_systemd_timer(tmp_path, SYNC_COMMAND, CommandRecorder().run)
+
+    service = tmp_path / ".config" / "systemd" / "user" / "org-sync.service"
+    assert f"ExecStart={' '.join(SYNC_COMMAND)}" in service.read_text().splitlines()
 
 
 def test_should_run_systemd_timer_every_five_minutes(
-    linux: InstallEnvironment,
+    install_module: ModuleType, tmp_path: Path,
 ) -> None:
-    run_install(linux)
+    install_module.install_systemd_timer(tmp_path, SYNC_COMMAND, CommandRecorder().run)
 
-    timer = linux.home / ".config" / "systemd" / "user" / "org-sync.timer"
+    timer = tmp_path / ".config" / "systemd" / "user" / "org-sync.timer"
     assert "OnUnitActiveSec=5min" in timer.read_text().splitlines()
 
 
-def test_should_enable_systemd_timer(linux: InstallEnvironment) -> None:
-    run_install(linux)
+def test_should_enable_systemd_timer(
+    install_module: ModuleType, tmp_path: Path,
+) -> None:
+    recorder = CommandRecorder()
 
-    assert "systemctl --user enable --now org-sync.timer" in (
-        linux.call_log.read_text().splitlines())
+    install_module.install_systemd_timer(tmp_path, SYNC_COMMAND, recorder.run)
+
+    assert recorder.commands[-1] == [
+        "systemctl", "--user", "enable", "--now", "org-sync.timer"]
+
+
+def test_should_reject_unsupported_platform(install_module: ModuleType) -> None:
+    with pytest.raises(ValueError):
+        install_module.parse_platform("win32")
+
+
+def make_executable(directory: Path, name: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    executable = directory / name
+    executable.write_text("#!/bin/sh\n")
+    executable.chmod(0o755)
+    return executable
+
+
+def test_should_skip_mise_shim_when_finding_uv(
+    install_module: ModuleType, tmp_path: Path,
+) -> None:
+    shim_dir = tmp_path / "mise" / "shims"
+    make_executable(shim_dir, "uv")
+    real_uv = make_executable(tmp_path / "bin", "uv")
+
+    found = install_module.find_uv(f"{shim_dir}:{real_uv.parent}")
+
+    assert found == real_uv
+
+
+def test_should_reject_path_with_only_mise_shim(
+    install_module: ModuleType, tmp_path: Path,
+) -> None:
+    shim_dir = tmp_path / "mise" / "shims"
+    make_executable(shim_dir, "uv")
+
+    with pytest.raises(FileNotFoundError):
+        install_module.find_uv(str(shim_dir))

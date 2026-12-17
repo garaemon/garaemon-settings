@@ -230,14 +230,14 @@ discarding read the hunk text as a patch.
 ## Org Git Sync
 
 Emacs and coding agents both write to the Org repository, so the sync runs
-outside Emacs. `scripts/sync-org.sh` at the repository root commits,
+outside Emacs. `scripts/sync_org.py` at the repository root commits,
 rebases, and pushes the Org repository whoever wrote it. Run these scripts
 once per machine that holds the repository:
 
 1. `scripts/setup_deploy_key.py --repository garaemon/org` gives the remote
    a deploy key that works without the 1Password SSH agent, which a
    background job cannot unlock.
-1. `scripts/install-org-sync.sh` runs the sync every five minutes.
+1. `scripts/install_org_sync.py` runs the sync every five minutes.
 
 The periodic job works this way:
 

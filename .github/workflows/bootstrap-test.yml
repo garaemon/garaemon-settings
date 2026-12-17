@@ -7,8 +7,8 @@ on:
       - 'bootstrap.sh'
       - 'tests/**'
       - '.github/workflows/bootstrap-test.yml'
-      - 'scripts/sync-org.sh'
-      - 'scripts/install-org-sync.sh'
+      - 'scripts/sync_org.py'
+      - 'scripts/install_org_sync.py'
       - 'pyproject.toml'
       - 'uv.lock'
   pull_request:
@@ -17,8 +17,8 @@ on:
       - 'bootstrap.sh'
       - 'tests/**'
       - '.github/workflows/bootstrap-test.yml'
-      - 'scripts/sync-org.sh'
-      - 'scripts/install-org-sync.sh'
+      - 'scripts/sync_org.py'
+      - 'scripts/install_org_sync.py'
       - 'pyproject.toml'
       - 'uv.lock'
 
