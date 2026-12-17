@@ -234,9 +234,9 @@ outside Emacs. `scripts/sync-org.sh` at the repository root commits,
 rebases, and pushes the Org repository whoever wrote it. Run these scripts
 once per machine that holds the repository:
 
-1. `scripts/setup-org-deploy-key.sh` gives the remote a deploy key that
-   works without the 1Password SSH agent, which a background job cannot
-   unlock.
+1. `scripts/setup_deploy_key.py --repository garaemon/org` gives the remote
+   a deploy key that works without the 1Password SSH agent, which a
+   background job cannot unlock.
 1. `scripts/install-org-sync.sh` runs the sync every five minutes.
 
 The periodic job works this way:
