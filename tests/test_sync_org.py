@@ -219,6 +219,17 @@ def test_should_keep_failure_while_another_sync_holds_lock(
     assert marker.exists()
 
 
+def test_should_keep_failure_while_git_index_is_locked(machines: Machines) -> None:
+    marker = get_failure_marker(machines.local)
+    marker.parent.mkdir(parents=True)
+    marker.write_text("conflict\n")
+    (machines.local / ".git" / "index.lock").write_text("")
+
+    run_sync(machines.local)
+
+    assert marker.exists()
+
+
 def test_should_report_conflict_when_state_dir_is_unwritable(
     machines: Machines,
 ) -> None:
