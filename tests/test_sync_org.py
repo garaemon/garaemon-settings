@@ -68,10 +68,18 @@ def machines(tmp_path: Path) -> Machines:
     return Machines(remote, local, other)
 
 
+def get_state_home(repo: Path) -> Path:
+    return repo.parent / "state"
+
+
+def get_failure_marker(repo: Path) -> Path:
+    return get_state_home(repo) / "org-sync" / "failure"
+
+
 def run_sync(repo: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(SYNC_SCRIPT), "--org-dir", str(repo), "--no-notify"],
-        env=os.environ.copy(),
+        env={**os.environ, "XDG_STATE_HOME": str(get_state_home(repo))},
         capture_output=True,
         text=True,
     )
@@ -171,3 +179,95 @@ def test_should_release_lock_after_sync(machines: Machines) -> None:
 
     with (machines.local / ".git" / "sync-org.lock").open("w") as lock_file:
         fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def make_conflict(machines: Machines) -> None:
+    commit_file(machines.other, "notes.org", "* Other edit\n")
+    run_git(machines.other, "push", "-q", "origin", "main")
+    (machines.local / "notes.org").write_text("* Local edit\n")
+
+
+def test_should_record_failure_on_conflict(machines: Machines) -> None:
+    make_conflict(machines)
+
+    run_sync(machines.local)
+
+    assert "conflict" in get_failure_marker(machines.local).read_text()
+
+
+def test_should_clear_failure_after_sync_succeeds(machines: Machines) -> None:
+    marker = get_failure_marker(machines.local)
+    marker.parent.mkdir(parents=True)
+    marker.write_text("conflict\n")
+
+    run_sync(machines.local)
+
+    assert not marker.exists()
+
+
+def test_should_keep_failure_while_another_sync_holds_lock(
+    machines: Machines,
+) -> None:
+    marker = get_failure_marker(machines.local)
+    marker.parent.mkdir(parents=True)
+    marker.write_text("conflict\n")
+
+    with (machines.local / ".git" / "sync-org.lock").open("w") as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        run_sync(machines.local)
+
+    assert marker.exists()
+
+
+def test_should_keep_failure_while_git_index_is_locked(machines: Machines) -> None:
+    marker = get_failure_marker(machines.local)
+    marker.parent.mkdir(parents=True)
+    marker.write_text("conflict\n")
+    (machines.local / ".git" / "index.lock").write_text("")
+
+    run_sync(machines.local)
+
+    assert marker.exists()
+
+
+def test_should_report_conflict_when_state_dir_is_unwritable(
+    machines: Machines,
+) -> None:
+    get_state_home(machines.local).write_text("not a directory")
+    make_conflict(machines)
+
+    result = run_sync(machines.local)
+
+    assert "conflict" in result.stderr
+
+
+def run_sync_with_undeletable_marker(
+    machines: Machines,
+) -> subprocess.CompletedProcess[str]:
+    marker = get_failure_marker(machines.local)
+    marker.parent.mkdir(parents=True)
+    marker.write_text("conflict\n")
+    marker.parent.chmod(0o500)
+    try:
+        return run_sync(machines.local)
+    finally:
+        marker.parent.chmod(0o700)
+
+
+# Root ignores directory permissions, so the marker would be removed anyway.
+requires_non_root = pytest.mark.skipif(
+    os.geteuid() == 0, reason="root can remove files from a read-only directory")
+
+
+@requires_non_root
+def test_should_report_marker_that_cannot_be_removed(machines: Machines) -> None:
+    result = run_sync_with_undeletable_marker(machines)
+
+    assert "cannot remove" in result.stderr
+
+
+@requires_non_root
+def test_should_fail_when_marker_cannot_be_removed(machines: Machines) -> None:
+    result = run_sync_with_undeletable_marker(machines)
+
+    assert result.returncode == 1
