@@ -181,10 +181,19 @@ def sync_with_lock(git: GitRunner) -> SyncResult:
 
 
 def record_failure(arguments: Arguments, message: str) -> None:
-    arguments.failure_marker.parent.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    arguments.failure_marker.write_text(f"{timestamp} {message}\n")
+    """Notify about a failed run and leave its message in the failure marker.
+
+    The shell and the tmux status line read the marker. A marker that cannot
+    be written is reported on stderr only, so the notification still goes out.
+    """
     notify_failure(message, arguments.should_notify)
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        arguments.failure_marker.parent.mkdir(parents=True, exist_ok=True)
+        arguments.failure_marker.write_text(f"{timestamp} {message}\n")
+    except OSError as error:
+        print(f"sync-org: cannot write {arguments.failure_marker}: {error}",
+              file=sys.stderr)
 
 
 def main() -> int:

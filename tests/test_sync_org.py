@@ -217,3 +217,14 @@ def test_should_keep_failure_while_another_sync_holds_lock(
         run_sync(machines.local)
 
     assert marker.exists()
+
+
+def test_should_report_conflict_when_state_dir_is_unwritable(
+    machines: Machines,
+) -> None:
+    get_state_home(machines.local).write_text("not a directory")
+    make_conflict(machines)
+
+    result = run_sync(machines.local)
+
+    assert "conflict" in result.stderr
