@@ -160,6 +160,11 @@ if [ -e $HOME/.zsh/aliases.zsh ]; then
   source $HOME/.zsh/aliases.zsh
 fi
 
+if [ -e $HOME/.zsh/org-sync-functions.zsh ]; then
+  source $HOME/.zsh/org-sync-functions.zsh
+  show_org_sync_failure
+fi
+
 # update roszsh
 if [ ! -e $HOME/.roszsh ]; then
   wget --timestamping https://raw.githubusercontent.com/ros/ros/indigo-devel/tools/rosbash/roszsh -O $HOME/.roszsh -q >/dev/null
