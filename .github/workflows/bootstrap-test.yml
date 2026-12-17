@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths:
       - 'bootstrap.sh'
-      - 'scripts/setup-org-deploy-key.sh'
+      - 'scripts/setup_deploy_key.py'
       - 'tests/**'
       - '.github/workflows/bootstrap-test.yml'
       - 'pyproject.toml'
@@ -14,7 +14,7 @@ on:
     branches: [main]
     paths:
       - 'bootstrap.sh'
-      - 'scripts/setup-org-deploy-key.sh'
+      - 'scripts/setup_deploy_key.py'
       - 'tests/**'
       - '.github/workflows/bootstrap-test.yml'
       - 'pyproject.toml'
