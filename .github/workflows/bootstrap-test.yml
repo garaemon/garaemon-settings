@@ -8,6 +8,8 @@ on:
       - 'scripts/setup_deploy_key.py'
       - 'tests/**'
       - '.github/workflows/bootstrap-test.yml'
+      - 'scripts/sync_org.py'
+      - 'scripts/install_org_sync.py'
       - 'pyproject.toml'
       - 'uv.lock'
   pull_request:
@@ -17,6 +19,8 @@ on:
       - 'scripts/setup_deploy_key.py'
       - 'tests/**'
       - '.github/workflows/bootstrap-test.yml'
+      - 'scripts/sync_org.py'
+      - 'scripts/install_org_sync.py'
       - 'pyproject.toml'
       - 'uv.lock'
 
