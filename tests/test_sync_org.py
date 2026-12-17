@@ -228,3 +228,35 @@ def test_should_report_conflict_when_state_dir_is_unwritable(
     result = run_sync(machines.local)
 
     assert "conflict" in result.stderr
+
+
+def run_sync_with_undeletable_marker(
+    machines: Machines,
+) -> subprocess.CompletedProcess[str]:
+    marker = get_failure_marker(machines.local)
+    marker.parent.mkdir(parents=True)
+    marker.write_text("conflict\n")
+    marker.parent.chmod(0o500)
+    try:
+        return run_sync(machines.local)
+    finally:
+        marker.parent.chmod(0o700)
+
+
+# Root ignores directory permissions, so the marker would be removed anyway.
+requires_non_root = pytest.mark.skipif(
+    os.geteuid() == 0, reason="root can remove files from a read-only directory")
+
+
+@requires_non_root
+def test_should_report_marker_that_cannot_be_removed(machines: Machines) -> None:
+    result = run_sync_with_undeletable_marker(machines)
+
+    assert "cannot remove" in result.stderr
+
+
+@requires_non_root
+def test_should_fail_when_marker_cannot_be_removed(machines: Machines) -> None:
+    result = run_sync_with_undeletable_marker(machines)
+
+    assert result.returncode == 1

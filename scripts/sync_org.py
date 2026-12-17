@@ -196,6 +196,21 @@ def record_failure(arguments: Arguments, message: str) -> None:
               file=sys.stderr)
 
 
+def clear_failure(arguments: Arguments) -> bool:
+    """Remove the failure marker; return False when it stays behind.
+
+    A marker left behind keeps the shell and tmux warning about a sync that
+    works again, so the caller reports it as a failed run.
+    """
+    try:
+        arguments.failure_marker.unlink(missing_ok=True)
+    except OSError as error:
+        print(f"sync-org: cannot remove {arguments.failure_marker}: {error}",
+              file=sys.stderr)
+        return False
+    return True
+
+
 def main() -> int:
     arguments = parse_arguments(sys.argv[1:], os.environ)
     try:
@@ -208,7 +223,8 @@ def main() -> int:
         return 1
     match result:
         case SyncResult.SYNCED:
-            arguments.failure_marker.unlink(missing_ok=True)
+            if not clear_failure(arguments):
+                return 1
         case SyncResult.SKIPPED:
             pass
         case _:
