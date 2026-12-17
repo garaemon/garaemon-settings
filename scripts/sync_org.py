@@ -40,6 +40,12 @@ class SyncFailure(Exception):
 
 
 class SyncResult(Enum):
+    """Outcome of a run that raised no failure.
+
+    Only SYNCED proves that the repository syncs again, so only SYNCED
+    clears the failure marker.
+    """
+
     SYNCED = "synced"
     # Another sync or another git command was running; nothing was checked.
     SKIPPED = "skipped"
@@ -78,7 +84,7 @@ class GitRunner:
 
 
 def parse_arguments(argv: Sequence[str], environ: Mapping[str, str]) -> Arguments:
-    """Return the parsed command line; environ supplies ORG_DIR and HOME."""
+    """Return the parsed command line; environ supplies ORG_DIR, HOME, and XDG_STATE_HOME."""
     home = Path(environ.get("HOME") or Path.home())
     default_org_dir = environ.get("ORG_DIR") or str(
         home / "ghq" / "github.com" / "garaemon" / "org")
