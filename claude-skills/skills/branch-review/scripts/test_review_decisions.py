@@ -12,6 +12,7 @@ import pathlib
 import shutil
 import tempfile
 import unittest
+from pathlib import PurePosixPath
 
 from json_value import JsonObject, read_object_list, read_required_text, require_object
 from review_decisions import (
@@ -90,6 +91,13 @@ class CollectDecisionsTest(DecisionTestCase):
         assert isinstance(decision, DroppedFinding)
         self.assertEqual(decision.finding.category, "Logic / Correctness")
 
+    def test_should_keep_the_path_of_a_dropped_finding_as_a_posix_path(self) -> None:
+        self.send_comment(DROP_FINDING_TEXT, finding="5-1")
+        self.write_review(build_review(MISSING_TEST))
+        decision = collect_decisions(self.directory, self.review_path)[0]
+        assert isinstance(decision, DroppedFinding)
+        self.assertEqual(decision.finding.path, PurePosixPath("app.py"))
+
     def test_should_attach_the_reply_to_the_exchange(self) -> None:
         comment_id = self.send_comment(DROP_FINDING_TEXT, finding="5-1")
         write_reply(self.directory, comment_id, "Dropped.")
@@ -125,7 +133,7 @@ class CollectDecisionsTest(DecisionTestCase):
         self.send_comment("This leaks the handle.", path="app.py", line=7)
         decision = collect_decisions(self.directory, self.review_path)[0]
         assert isinstance(decision, UserRemark)
-        self.assertEqual((decision.path, decision.line), ("app.py", 7))
+        self.assertEqual((decision.path, decision.line), (PurePosixPath("app.py"), 7))
 
     def test_should_skip_a_comment_the_user_retracted(self) -> None:
         comment = append_message(self.directory, kind=COMMENT_KIND, text="Hmm.", finding="5-1")
@@ -160,6 +168,13 @@ class DecisionsCommandTest(DecisionTestCase):
         self.write_review(build_review(MISSING_TEST))
         decisions = read_object_list(self.run_decisions(), "decisions")
         self.assertEqual(read_required_text(decisions[0], "kind"), "dropped")
+
+    def test_should_print_the_path_of_a_finding_as_text(self) -> None:
+        self.send_comment(DROP_FINDING_TEXT, finding="5-1")
+        self.write_review(build_review(MISSING_TEST))
+        decisions = read_object_list(self.run_decisions(), "decisions")
+        finding = require_object(decisions[0]["finding"], "the finding")
+        self.assertEqual(read_required_text(finding, "path"), "app.py")
 
 
 if __name__ == "__main__":

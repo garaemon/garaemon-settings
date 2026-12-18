@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import shutil
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal, Union
 
 from json_value import (
@@ -40,12 +40,15 @@ DROP_FINDING_TEXT = "Drop this finding."
 
 @dataclass(frozen=True)
 class FindingSnapshot:
-    """One finding as review.json held it at some point; body is markdown."""
+    """One finding as review.json held it at some point; body is markdown.
+
+    path is relative to the repository root, as GitHub names it.
+    """
 
     id: str
     category: str
     title: str
-    path: str | None
+    path: PurePosixPath | None
     line: int | None
     body: str
 
@@ -114,9 +117,12 @@ class AddedFinding:
 
 @dataclass(frozen=True)
 class UserRemark:
-    """A comment on a diff line (path and line set) or on the whole review (both None)."""
+    """A comment on a diff line (path and line set) or on the whole review (both None).
 
-    path: str | None
+    path is relative to the repository root, as GitHub names it.
+    """
+
+    path: PurePosixPath | None
     line: int | None
     exchange: Exchange
     kind: Literal["remark"] = "remark"
@@ -157,7 +163,9 @@ def collect_decisions(directory: Path, review_path: Path) -> tuple[Decision, ...
     ]
     added = [AddedFinding(finding=finding) for finding_id, finding in final.items() if finding_id not in initial_ids]
     remarks = [
-        UserRemark(path=comment.message.path, line=comment.message.line, exchange=comment.exchange)
+        UserRemark(
+            path=parse_repository_path(comment.message.path), line=comment.message.line, exchange=comment.exchange,
+        )
         for comment in comments if comment.message.finding is None
     ]
     return (*finding_decisions, *added, *remarks)
@@ -224,7 +232,12 @@ def parse_finding_snapshot(finding: JsonValue, category: str) -> FindingSnapshot
         id=read_required_text(fields, "id"),
         category=category,
         title=read_required_text(fields, "title"),
-        path=read_optional_text(fields, "path"),
+        path=parse_repository_path(read_optional_text(fields, "path")),
         line=read_optional_integer(fields, "line"),
         body=read_required_text(fields, "body"),
     )
+
+
+def parse_repository_path(path: str | None) -> PurePosixPath | None:
+    """Return a repository-relative path as a POSIX path, or None when there is none."""
+    return None if path is None else PurePosixPath(path)

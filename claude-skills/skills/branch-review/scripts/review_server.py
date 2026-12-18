@@ -545,7 +545,9 @@ def print_decisions(directory: Path) -> int:
     )
     review_path = Path(read_required_text(session_fields, "review"))
     decisions = collect_decisions(directory, review_path)
-    print(json.dumps({"decisions": [asdict(decision) for decision in decisions]}, ensure_ascii=False, indent=2))
+    # default=str writes each PurePosixPath as the text GitHub uses for it.
+    decisions_json = {"decisions": [asdict(decision) for decision in decisions]}
+    print(json.dumps(decisions_json, ensure_ascii=False, indent=2, default=str))
     return 0
 
 
