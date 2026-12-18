@@ -13,7 +13,7 @@ import shutil
 import tempfile
 import unittest
 
-from json_value import JsonObject
+from json_value import JsonObject, read_object_list, read_required_text, require_object
 from review_decisions import (
     DROP_FINDING_TEXT,
     INITIAL_REVIEW_NAME,
@@ -153,12 +153,13 @@ class DecisionsCommandTest(DecisionTestCase):
         with contextlib.redirect_stdout(output):
             status = main(["decisions", str(self.directory)])
         self.assertEqual(status, 0)
-        return json.loads(output.getvalue())
+        return require_object(json.loads(output.getvalue()), "the output")
 
     def test_should_print_each_decision_with_its_kind(self) -> None:
         self.send_comment(DROP_FINDING_TEXT, finding="5-1")
         self.write_review(build_review(MISSING_TEST))
-        self.assertEqual(self.run_decisions()["decisions"][0]["kind"], "dropped")
+        decisions = read_object_list(self.run_decisions(), "decisions")
+        self.assertEqual(read_required_text(decisions[0], "kind"), "dropped")
 
 
 if __name__ == "__main__":
