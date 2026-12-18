@@ -638,8 +638,17 @@ uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.p
 ```
 
 The page shows the new draft within seconds. Tell the user in the chat that
-it is ready. When the user asks for changes, they send comments as in Step 5;
-answer them, rewrite `draft.json`, and check it again.
+it is ready. The user can change the draft in two ways:
+
+- Click "Edit draft" and rewrite the summary and the comment bodies on the
+  page. The server saves the text to `draft.json` and keeps every anchor, so
+  you hear nothing about the edit.
+- Send comments as in Step 5. Answer them, rewrite `draft.json`, and check it
+  again.
+
+Read `draft.json` again before you rewrite it, because it may hold the user's
+own wording. Start from that file, change only what the comments ask for, and
+keep the rest of the user's text.
 
 To pick anchors, ask which lines are available:
 

@@ -30,7 +30,8 @@ until the user submits it on GitHub.
 
 Claude writes the draft to DIR/draft.json in the shape post_review.py reads.
 The page shows a draft that names an "event" as an error and offers no way
-to publish it.
+to publish it. The user can rewrite the summary and the comment bodies on the
+page; the server saves the edit back to DIR/draft.json, keeping every anchor.
 """
 
 from __future__ import annotations
@@ -46,11 +47,13 @@ from pathlib import Path
 from typing import Optional, Union
 
 from post_review import (
+    DraftComment,
     DraftReview,
     PendingReview,
     check_draft_against_pull_request,
     create_pending_review,
     load_draft_review,
+    parse_draft_review,
 )
 from list_commentable_lines import resolve_pull_request_target
 from json_value import (
@@ -178,10 +181,11 @@ class ReviewLoadError:
 
 @dataclass(frozen=True)
 class DraftCommentView:
-    """One comment of the draft as the page shows it."""
+    """One comment of the draft as the page shows it; body is the markdown the user edits."""
 
     path: str
     line: int
+    body: str
     body_html: str
 
 
@@ -190,8 +194,24 @@ class DraftView:
     """The draft as the page shows it; version names the file it came from."""
 
     version: str
+    body: str
     body_html: str
     comments: tuple[DraftCommentView, ...]
+
+
+@dataclass(frozen=True)
+class DraftEdit:
+    """The user's rewrite of the draft: one body per comment, in the draft's order."""
+
+    body: str
+    comment_bodies: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class SavedDraft:
+    """The answer to a saved edit: the version the rewritten draft got."""
+
+    version: str
 
 
 @dataclass(frozen=True)
@@ -303,9 +323,13 @@ def build_draft_view(directory: Path) -> Union[DraftView, DraftLoadError, None]:
         return DraftLoadError(version=version, error=str(error))
     return DraftView(
         version=version,
+        body=draft.body,
         body_html=render_markdown_subset(draft.body),
         comments=tuple(
-            DraftCommentView(path=comment.path, line=comment.line, body_html=render_markdown_subset(comment.body))
+            DraftCommentView(
+                path=comment.path, line=comment.line, body=comment.body,
+                body_html=render_markdown_subset(comment.body),
+            )
             for comment in draft.comments
         ),
     )
@@ -350,6 +374,56 @@ def build_state(directory: Path, session: SessionInfo) -> SessionState:
     )
 
 
+def require_current_draft(directory: Path, draft_version: str) -> None:
+    """Raise PublishConflict unless the page acts on the draft as it stands, before any review."""
+    if read_published(directory) is not None:
+        raise PublishConflict("this session already created its pending review")
+    current_version = read_draft_version(directory)
+    if not current_version:
+        raise PublishConflict("there is no draft yet; ask Claude to write one")
+    if draft_version != current_version:
+        raise PublishConflict("the draft changed since the page showed it; read it again")
+
+
+def parse_draft_edit(payload: JsonValue) -> tuple[str, DraftEdit]:
+    """Return the draft version the edit starts from, and the edit; raise ValueError."""
+    fields = require_object(payload, "the body")
+    comment_bodies = fields.get("comments")
+    if not isinstance(comment_bodies, list) or not all(isinstance(body, str) for body in comment_bodies):
+        raise ValueError('"comments" must be a list of strings')
+    edit = DraftEdit(
+        body=read_required_text(fields, "body"),
+        comment_bodies=tuple(body for body in comment_bodies if isinstance(body, str)),
+    )
+    return read_required_text(fields, "draft_version"), edit
+
+
+def save_draft_edit(directory: Path, draft_version: str, edit: DraftEdit) -> SavedDraft:
+    """Rewrite draft.json with the user's text, keeping every comment's anchor.
+
+    Raises PublishConflict when there is no draft, the draft changed since the
+    page showed it, or the pending review already exists; ValueError when the
+    edit names a different number of comments or leaves one empty.
+    """
+    require_current_draft(directory, draft_version)
+    draft_path = directory / DRAFT_NAME
+    current = load_draft_review(str(draft_path))
+    if len(edit.comment_bodies) != len(current.comments):
+        raise ValueError(f"the draft has {len(current.comments)} comment(s), the edit {len(edit.comment_bodies)}")
+    edited = DraftReview(
+        body=edit.body,
+        comments=tuple(
+            DraftComment(path=comment.path, line=comment.line, body=body)
+            for comment, body in zip(current.comments, edit.comment_bodies)
+        ),
+    )
+    # Parsing the payload checks the edit as load_draft_review will read it back.
+    payload = json.loads(json.dumps(asdict(edited)))
+    parse_draft_review(payload)
+    draft_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return SavedDraft(version=read_draft_version(directory))
+
+
 def publish_draft(directory: Path, draft_version: str, publisher: Publisher | None) -> PublishedReview:
     """Create the draft as a pending review, once, and only the version the user read.
 
@@ -358,13 +432,7 @@ def publish_draft(directory: Path, draft_version: str, publisher: Publisher | No
     is no pull request or the draft is malformed; whatever the publisher
     raises when GitHub refuses.
     """
-    if read_published(directory) is not None:
-        raise PublishConflict("this session already created its pending review")
-    current_version = read_draft_version(directory)
-    if not current_version:
-        raise PublishConflict("there is no draft yet; ask Claude to write one")
-    if draft_version != current_version:
-        raise PublishConflict("the draft changed since the page showed it; read it again")
+    require_current_draft(directory, draft_version)
     if publisher is None:
         raise ValueError("this branch has no pull request to review")
     pending = publisher(load_draft_review(str(directory / DRAFT_NAME)))
@@ -446,7 +514,7 @@ class ReviewSessionRequestHandler(BaseHTTPRequestHandler):
             else:
                 send_json(self, HTTPStatus.OK, answer)
 
-    def store_posted(self, route: str, payload: JsonValue) -> Union[PostedId, PublishedReview, None]:
+    def store_posted(self, route: str, payload: JsonValue) -> Union[PostedId, PublishedReview, SavedDraft, None]:
         """Act on a POST; return the answer, or None for an unknown route."""
         if route == "/messages":
             return PostedId(id=append_posted_message(self.directory, parse_posted_message(payload, PAGE_KINDS)).id)
@@ -455,6 +523,9 @@ class ReviewSessionRequestHandler(BaseHTTPRequestHandler):
         if route == "/retract":
             target = read_required_text(require_object(payload, "the body"), "id")
             return PostedId(id=retract_comment(self.directory, target).id)
+        if route == "/draft":
+            draft_version, edit = parse_draft_edit(payload)
+            return save_draft_edit(self.directory, draft_version, edit)
         if route == "/publish":
             version = read_required_text(require_object(payload, "the body"), "draft_version")
             return publish_draft(self.directory, version, self.publisher)
