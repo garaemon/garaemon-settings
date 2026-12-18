@@ -11,7 +11,10 @@ description: |
   the user can discuss the findings with Claude, drop false positives, and ask
   for ones Claude missed. Claude writes the pull request review as a draft, and
   the user's own click in the page creates it on GitHub as a pending review,
-  which the user reads and submits there.
+  which the user reads and submits there. Afterwards, Claude proposes lessons
+  from the findings the user dropped, disputed, or asked for: rules for
+  CLAUDE.md, the review skill, or a linter, and regression tests. Claude
+  applies only the ones the user chooses.
   The review can also be scoped to a narrower commit range: the last N commits, one
   commit, or an explicit range.
   Use this skill whenever the user wants a code review, says things like "review",
@@ -70,7 +73,7 @@ command runs without a permission prompt.
 | `render_review.py` | Checking `review.json` and rendering it into `REVIEW.md` and `REVIEW.html` (Step 4) |
 | `render_review_loop.py` | Rendering the `review.json` of every branch-review-loop iteration into one `REVIEW.md` and `REVIEW.html`; run by that skill, not by this one |
 | `render_walkthrough.py` | Rendering the `walkthrough.json` of the pr-walkthrough skill into `WALKTHROUGH.html`; run by that skill, not by this one |
-| `review_server.py` | Serving the review session, relaying the user's comments, and checking the review draft (Steps 5-6) |
+| `review_server.py` | Serving the review session, relaying the user's comments, and checking the review draft, and listing the user's decisions (Steps 5-7) |
 | `review_decisions.py` | Comparing the session's first and final `review.json` with the conversation, for `review_server.py decisions`; not run directly |
 | `serve_walkthrough.py` | Serving `WALKTHROUGH.html` and relaying the reader's questions and review comments; run by the pr-walkthrough skill, not by this one |
 | `walkthrough_schema.py`, `walkthrough_diagram.py`, `json_fields.py` | Checking `walkthrough.json` and drawing its flowchart for `render_walkthrough.py`; not run directly |
@@ -121,7 +124,7 @@ branch-review-loop is the exception. That skill runs every review in a
 subagent to keep the diffs out of its own context, and puts the marker line
 `branch-review: delegated reviewer` first in the subagent's prompt. When the
 prompt that invoked you carries that marker, run Steps 1-4 and skip Steps 5
-and 6, which the parent handles.
+to 7, which the parent handles.
 
 ### Step 1: Gather the diff
 
@@ -501,7 +504,7 @@ not list `/REVIEW.md` and `/REVIEW.html`, suggest adding them.
 
 ### Step 5: Discuss the review beside the diff
 
-A delegated reviewer skips Steps 5 and 6, because only the parent can talk to
+A delegated reviewer skips Steps 5 to 7, because only the parent can talk to
 the user. The reviewer stops after Step 4 and reports the `review.json` path.
 
 Serve the review session, so the user reads every finding at its line of the
@@ -565,7 +568,7 @@ with the loop.
 | --- | --- | --- |
 | `comment` | A comment from a round the user sent | Answer it, as below |
 | `draft_request` | The user wants the pull request review | Write the draft (Step 6) |
-| `published` | The user created the pending review; `text` is its URL | Tell the user to submit it on GitHub, and stop the loop |
+| `published` | The user created the pending review; `text` is its URL | Tell the user to submit it on GitHub, stop the loop, and go to Step 7 |
 
 A comment carries `finding`, the id of the finding it is about, and that
 finding's `path` and `line`. A comment on a diff line carries only `path` and
@@ -606,7 +609,7 @@ uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.p
 ```
 
 When the session cannot keep a background command, or no browser can reach
-`127.0.0.1`, skip Steps 5 and 6 and tell the user where `REVIEW.html` is.
+`127.0.0.1`, skip Steps 5 to 7 and tell the user where `REVIEW.html` is.
 
 ### Step 6: Draft the review of the pull request
 
@@ -681,3 +684,56 @@ Rules for building the draft:
   "the finding above".
 - **`event`**: never add one. Approving or requesting changes is the user's
   decision, made with "Submit review" on GitHub.
+
+### Step 7: Turn the user's decisions into lessons
+
+Each finding the user dropped, disputed, or asked for shows where the review,
+or the code's written rules, fell short. Turn those decisions into lasting
+changes, so the next review and the next change start from them.
+
+Start this step after a `published` message, once you have told the user to
+submit the review. Skip it when the page closed without a pending review, and
+in a delegated reviewer. List the decisions:
+
+```bash
+uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.py decisions <scratchpad>/review-session
+```
+
+When the list is empty, stop without a word. Otherwise read each decision
+with its `exchanges`, and ask what it teaches. Propose a lesson only where the
+same mistake could happen again. A finding dropped because the author will
+fix it in a follow-up pull request teaches nothing. Pick the target by what
+the decision shows:
+
+| The decision shows | Target |
+| --- | --- |
+| A `dropped` or `withdrawn` finding about a convention of this repository | The repository's `CLAUDE.md` |
+| A `dropped` or `withdrawn` finding whose review rule is wrong everywhere | The category of this `SKILL.md` that produced it |
+| A `dropped` or `withdrawn` finding that enforced a coding rule the user rejects | The user's global `~/.claude/CLAUDE.md` |
+| An `added` finding, or a `remark`, about a bug | A regression test in the repository |
+| An `added` finding, or a `remark`, about a convention a linter can check | The configuration of a linter the repository already runs |
+| An `added` finding, or a `remark`, about a convention no linter can check | The repository's `CLAUDE.md`, or the global one when it holds in every repository |
+
+A `revised` or `kept` decision rarely needs a lesson. Propose one only when
+the exchange shows a gap, such as a finding whose wording misled the user.
+
+Show the lessons in the chat as a numbered list, in the review language. Give
+each lesson:
+
+- the decisions it comes from, by finding id and title,
+- the target file,
+- why the lesson belongs there, in one sentence, and
+- the exact text to add or change.
+
+Write each rule as a general statement about the code, not about this pull
+request, and follow the comment and writing rules of the target. Then ask the
+user to choose, for each lesson, to apply it or to discard it.
+
+Apply only the lessons the user chose, and never on the branch under review:
+that branch is often someone else's, and a lesson is a change of its own.
+Edit the source of each file under version control, not an installed copy:
+resolve the symlink of `${CLAUDE_SKILL_DIR}` to find this skill's source, and
+run `chezmoi source-path ~/.claude/CLAUDE.md` for the global `CLAUDE.md`.
+Before you create a branch, commit, or open a pull request for the lessons,
+ask the user, and follow their Git rules. The rule against running `git` and
+`gh` directly covers the review in Steps 1-6, not these changes.
