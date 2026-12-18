@@ -19,12 +19,13 @@ import pytest
 
 DOTFILES_DIR = Path(__file__).resolve().parent.parent
 SETTINGS_RELATIVE_PATH = Path(".claude") / "settings.json"
-PLUGIN_ID = "i-have-adhd@i-have-adhd"
-DEFAULT_PLUGIN_IDS = [PLUGIN_ID, "crit@crit"]
+PLUGIN_ID = "crit@crit"
+DEFAULT_PLUGIN_IDS = [PLUGIN_ID]
 DEFAULT_MARKETPLACES = {
-    "i-have-adhd": "ayghri/i-have-adhd",
     "crit": "tomasz-tomczyk/crit",
 }
+RETIRED_PLUGIN_ID = "i-have-adhd@i-have-adhd"
+RETIRED_MARKETPLACE_NAME = "i-have-adhd"
 
 CHEZMOI_PATH = shutil.which("chezmoi")
 
@@ -124,6 +125,27 @@ def test_should_keep_other_plugins_when_settings_exist(apply_settings_template):
 
     assert merged["enabledPlugins"]["other@market"] is True
     assert merged["enabledPlugins"][PLUGIN_ID] is True
+
+
+def test_should_remove_retired_plugin_when_previously_enabled(apply_settings_template):
+    existing = json.dumps({"enabledPlugins": {RETIRED_PLUGIN_ID: True}})
+
+    merged = apply_settings_template(existing)
+
+    assert RETIRED_PLUGIN_ID not in merged["enabledPlugins"]
+
+
+def test_should_remove_retired_marketplace_when_previously_registered(
+    apply_settings_template,
+):
+    retired_source = {"source": {"source": "github", "repo": "ayghri/i-have-adhd"}}
+    existing = json.dumps(
+        {"extraKnownMarketplaces": {RETIRED_MARKETPLACE_NAME: retired_source}}
+    )
+
+    merged = apply_settings_template(existing)
+
+    assert RETIRED_MARKETPLACE_NAME not in merged["extraKnownMarketplaces"]
 
 
 def test_should_be_idempotent_when_applied_twice(apply_settings_template):

@@ -201,9 +201,10 @@ systemctl --user start news-digest-slack.service
 `dot_claude/modify_settings.json` is a chezmoi modify template. It merges
 these keys into `~/.claude/settings.json` and leaves every other key alone:
 
-- `extraKnownMarketplaces`: registers the `ayghri/i-have-adhd` and
-  `tomasz-tomczyk/crit` marketplaces.
-- `enabledPlugins`: enables `i-have-adhd@i-have-adhd` and `crit@crit`.
+- `extraKnownMarketplaces`: registers the `tomasz-tomczyk/crit`
+  marketplace and removes the retired `i-have-adhd` marketplace.
+- `enabledPlugins`: enables `crit@crit` and removes the retired
+  `i-have-adhd@i-have-adhd` plugin.
 - `hooks.SessionEnd`: appends the worklog hook described in
   [Claude Code worklog](#claude-code-worklog). The template keeps any other
   SessionEnd hook and adds the worklog hook only once.
