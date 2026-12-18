@@ -71,6 +71,7 @@ command runs without a permission prompt.
 | `render_review_loop.py` | Rendering the `review.json` of every branch-review-loop iteration into one `REVIEW.md` and `REVIEW.html`; run by that skill, not by this one |
 | `render_walkthrough.py` | Rendering the `walkthrough.json` of the pr-walkthrough skill into `WALKTHROUGH.html`; run by that skill, not by this one |
 | `review_server.py` | Serving the review session, relaying the user's comments, and checking the review draft (Steps 5-6) |
+| `review_decisions.py` | Comparing the session's first and final `review.json` with the conversation, for `review_server.py decisions`; not run directly |
 | `serve_walkthrough.py` | Serving `WALKTHROUGH.html` and relaying the reader's questions and review comments; run by the pr-walkthrough skill, not by this one |
 | `walkthrough_schema.py`, `walkthrough_diagram.py`, `json_fields.py` | Checking `walkthrough.json` and drawing its flowchart for `render_walkthrough.py`; not run directly |
 | `diff_table.py` | Rendering a diff as unified and side-by-side tables for `render_walkthrough.py`; not run directly |
@@ -594,6 +595,15 @@ The page reads `review.json` on every poll, so an edit shows within seconds.
 Run `render_review.py` again after the round, so `REVIEW.md` and `REVIEW.html`
 match. Comments on a removed finding move to the thread on the whole review.
 Reply text accepts the same markdown subset as `review.json`.
+
+The server keeps the first `review.json` it served as
+`review-initial.json` in the session directory. This command prints, as JSON,
+what the user decided about the findings: the ones they dropped, disputed, or
+asked for, each with its conversation:
+
+```bash
+uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.py decisions <scratchpad>/review-session
+```
 
 When the session cannot keep a background command, or no browser can reach
 `127.0.0.1`, skip Steps 5 and 6 and tell the user where `REVIEW.html` is.
