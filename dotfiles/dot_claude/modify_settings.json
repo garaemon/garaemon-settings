@@ -11,8 +11,12 @@
 {{- if trim .chezmoi.stdin -}}
 {{-   $settings = fromJson .chezmoi.stdin -}}
 {{- end -}}
-{{- $settings = setValueAtPath (list "enabledPlugins" "i-have-adhd@i-have-adhd") true $settings -}}
-{{- $settings = setValueAtPath (list "extraKnownMarketplaces" "i-have-adhd") (dict "source" (dict "source" "github" "repo" "ayghri/i-have-adhd")) $settings -}}
+{{- /*
+  Remove the i-have-adhd plugin that earlier versions of this template
+  enabled. Merging alone would leave it enabled on machines that ran them.
+*/ -}}
+{{- $_ := unset (dig "enabledPlugins" (dict) $settings) "i-have-adhd@i-have-adhd" -}}
+{{- $_ = unset (dig "extraKnownMarketplaces" (dict) $settings) "i-have-adhd" -}}
 {{- $settings = setValueAtPath (list "enabledPlugins" "crit@crit") true $settings -}}
 {{- $settings = setValueAtPath (list "extraKnownMarketplaces" "crit") (dict "source" (dict "source" "github" "repo" "tomasz-tomczyk/crit")) $settings -}}
 {{- /*
