@@ -183,6 +183,10 @@ When the user reports an error or bug, first try to reproduce it with automated 
 
 Before you make a PR, always run tests including linters. Ignore test programs in linter.
 
+### PR Description Content
+
+Introduce every key type that the PR adds, such as a class, struct, enum, protocol, or module that holds state or makes decisions. Give each one a bullet with its name and its role, so that the reviewer can follow the design before reading the diff. Skip test classes and private helpers.
+
 ### PR Granularity
 
 Keep one feature per PR.
