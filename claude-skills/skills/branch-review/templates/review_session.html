@@ -126,6 +126,8 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
 .draft-comment { margin: 0 0 14px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .draft-comment .file-header { font-size: 0.9em; }
 .draft-comment .body { padding: 4px 12px; }
+.draft-editor { display: block; width: 100%; min-height: 8em; margin: 8px 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; resize: vertical; }
+.draft-actions { display: flex; gap: 8px; align-items: center; margin: 0 0 16px; }
 .error { color: var(--danger); }
 .notice { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 8px; }
 [hidden] { display: none !important; }
@@ -187,6 +189,10 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
   const session = {
     isAlive: true, files: [], state: null, lastStateText: null, pollTimer: null,
     isDraftRequested: false, isPublishing: false, requestedDraftVersion: null, seenDraftVersion: null,
+    // The user's unsaved rewrite of the draft: { version, body, anchors,
+    // comments }, or null while the draft is only read. Renders read it, so a
+    // poll that brings a new draft keeps the text.
+    draftEdit: null, isSavingDraft: false,
     openComposeKey: null, viewMode: readViewMode(),
   };
 
@@ -727,7 +733,18 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     });
   }
 
-  function buildDraftComment(comment) {
+  function buildDraftEditor(text, label, onInput) {
+    const editor = createElement("textarea", "draft-editor");
+    editor.value = text;
+    editor.setAttribute("aria-label", label);
+    editor.addEventListener("input", function () {
+      onInput(editor.value);
+    });
+    return editor;
+  }
+
+  // Shows the comment's markdown in a text box when editor is given, rendered otherwise.
+  function buildDraftComment(comment, editor) {
     const box = createElement("div", "draft-comment");
     box.appendChild(createElement("div", "file-header", comment.path + ":" + comment.line));
     const excerpt = findDiffLines(comment.path, comment.line);
@@ -740,7 +757,11 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
       box.appendChild(table);
     }
     const body = createElement("div", "body");
-    setHtml(body, comment.body_html);
+    if (editor) {
+      body.appendChild(editor);
+    } else {
+      setHtml(body, comment.body_html);
+    }
     box.appendChild(body);
     return box;
   }
@@ -751,6 +772,7 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     return !session.state.pull_request ? "This branch has no pull request, so there is nowhere to create the review."
       : !draft ? "Ask Claude for the review draft first."
       : draft.error ? "Fix the draft first."
+      : session.draftEdit ? "Save or cancel your edits to the draft first."
       : countPending() ? "Send or delete your unsent comments first."
       : "";
   }
@@ -777,6 +799,79 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     return box;
   }
 
+  function startDraftEdit() {
+    const draft = session.state.draft;
+    session.draftEdit = {
+      version: draft.version,
+      body: draft.body,
+      anchors: draft.comments,
+      comments: draft.comments.map(function (comment) {
+        return comment.body;
+      }),
+    };
+    render();
+  }
+
+  function cancelDraftEdit() {
+    session.draftEdit = null;
+    render();
+  }
+
+  function saveDraftEdit() {
+    const edit = session.draftEdit;
+    session.isSavingDraft = true;
+    render();
+    postJson("/draft", { draft_version: edit.version, body: edit.body, comments: edit.comments }).then(function (saved) {
+      session.draftEdit = null;
+      session.seenDraftVersion = saved.version;
+    }).catch(reportFailure).then(function () {
+      session.isSavingDraft = false;
+      return refreshState();
+    }).then(render);
+  }
+
+  function buildDraftActions() {
+    const actions = createElement("div", "draft-actions");
+    if (!session.draftEdit) {
+      const editButton = createElement("button", "button secondary", "Edit draft");
+      editButton.type = "button";
+      editButton.disabled = !session.isAlive || Boolean(session.state.published) || session.isDraftRequested;
+      editButton.addEventListener("click", startDraftEdit);
+      actions.appendChild(editButton);
+      return actions;
+    }
+    const saveButton = createElement("button", "button", session.isSavingDraft ? "Saving…" : "Save draft");
+    saveButton.type = "button";
+    saveButton.disabled = !session.isAlive || session.isSavingDraft;
+    saveButton.addEventListener("click", saveDraftEdit);
+    const cancelButton = createElement("button", "button secondary", "Cancel");
+    cancelButton.type = "button";
+    cancelButton.addEventListener("click", cancelDraftEdit);
+    actions.appendChild(saveButton);
+    actions.appendChild(cancelButton);
+    if (session.draftEdit.version !== session.state.draft.version) {
+      actions.appendChild(createElement("span", "error", "Claude rewrote the draft while you edited it. Copy your text, then cancel to read the new draft."));
+    }
+    return actions;
+  }
+
+  function renderDraftEditor(view) {
+    const edit = session.draftEdit;
+    const body = createElement("section", "box");
+    body.appendChild(createElement("h2", "", "Review summary"));
+    body.appendChild(buildDraftEditor(edit.body, "Review summary", function (text) {
+      edit.body = text;
+    }));
+    view.appendChild(body);
+    edit.anchors.forEach(function (comment, index) {
+      const editor = buildDraftEditor(edit.comments[index], comment.path + ":" + comment.line, function (text) {
+        edit.comments[index] = text;
+      });
+      view.appendChild(buildDraftComment(comment, editor));
+    });
+    view.appendChild(createElement("p", "meta", "Edit the markdown, then click “Save draft”. The comments keep their lines."));
+  }
+
   function renderDraft() {
     const view = findById("draft-view");
     view.textContent = "";
@@ -787,9 +882,13 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
       return;
     }
     view.appendChild(buildPublishBox());
-    if (draft.error) {
+    if (session.draftEdit) {
+      view.appendChild(buildDraftActions());
+      renderDraftEditor(view);
+    } else if (draft.error) {
       view.appendChild(createElement("p", "error", "The draft cannot be used: " + draft.error));
     } else {
+      view.appendChild(buildDraftActions());
       const body = createElement("section", "box");
       body.appendChild(createElement("h2", "", "Review summary"));
       const bodyHtml = createElement("div");
@@ -799,7 +898,7 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
       draft.comments.forEach(function (comment) {
         view.appendChild(buildDraftComment(comment));
       });
-      const note = createElement("p", "meta", "To change the draft, comment on the findings or the whole review in the Findings tab, send the comments, and ask for the draft again.");
+      const note = createElement("p", "meta", "To change the draft, click “Edit draft” and rewrite it yourself, or comment on the findings or the whole review in the Findings tab, send the comments, and ask for the draft again.");
       view.appendChild(note);
     }
   }
@@ -821,8 +920,8 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     sendButton.textContent = pending ? "Send " + pending + (pending === 1 ? " comment" : " comments") : "Send comments";
     sendButton.disabled = !session.isAlive || pending === 0;
     const draftButton = findById("request-draft");
-    draftButton.disabled = !session.isAlive || pending > 0 || session.isDraftRequested || Boolean(session.state.published);
-    draftButton.title = pending ? "Send your comments first" : "";
+    draftButton.disabled = !session.isAlive || pending > 0 || session.isDraftRequested || Boolean(session.state.published) || Boolean(session.draftEdit);
+    draftButton.title = pending ? "Send your comments first" : session.draftEdit ? "Save or cancel your edits to the draft first" : "";
     const publishButton = findById("publish-review");
     const publishBlocker = findPublishBlocker();
     publishButton.hidden = Boolean(session.state.published);
