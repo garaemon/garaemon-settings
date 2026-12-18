@@ -28,6 +28,12 @@ until the user submits it on GitHub.
         Check DIR/draft.json against the pull request diff, as the button
         will, without creating anything.
 
+    review_server.py decisions DIR
+        Print, as JSON, what the user decided about the findings: the ones
+        they dropped, disputed, or asked for, with the conversation behind
+        each. serve copies review.json into DIR when it first starts, so a
+        dropped finding keeps its original text.
+
 Claude writes the draft to DIR/draft.json in the shape post_review.py reads.
 The page shows a draft that names an "event" as an error and offers no way
 to publish it.
@@ -62,6 +68,7 @@ from json_value import (
     require_object,
 )
 from render_review import load_review, render_markdown_subset
+from review_decisions import collect_decisions, snapshot_initial_review
 from render_walkthrough import DiffLine, parse_unified_diff, read_changes, resolve_commit, run_git
 from serve_walkthrough import (
     COMMENT_KIND,
@@ -491,9 +498,10 @@ def resolve_target(pr_number: int | None) -> PullRequestTarget | None:
 
 
 def write_session_file(directory: Path, session: SessionInfo) -> None:
-    """Record the pull request, so check-draft checks against the same one."""
+    """Record the pull request and the review, so later commands read the same ones."""
     pull_request = asdict(session.pull_request) if session.pull_request else None
-    (directory / SESSION_NAME).write_text(json.dumps({"pull_request": pull_request}), encoding="utf-8")
+    session_fields = {"pull_request": pull_request, "review": str(session.review_path)}
+    (directory / SESSION_NAME).write_text(json.dumps(session_fields), encoding="utf-8")
 
 
 def serve(args: argparse.Namespace) -> int:
@@ -508,6 +516,7 @@ def serve(args: argparse.Namespace) -> int:
         print("NOTE: no pull request found; the page cannot create a pending review", flush=True)
     session = SessionInfo(review_path=review_path, base=args.base, head=args.head, pull_request=target)
     write_session_file(directory, session)
+    snapshot_initial_review(directory, review_path)
     diff_files = read_diff_files(Path.cwd(), args.base, args.head)
     publisher = build_github_publisher(target) if target else None
     server = create_review_server(directory, session, diff_files, args.port, publisher)
@@ -526,6 +535,17 @@ def check_draft(directory: Path) -> int:
     if problems:
         return 1
     print(f"OK: {len(draft.comments)} comments, all anchored to lines in the diff")
+    return 0
+
+
+def print_decisions(directory: Path) -> int:
+    """Print the session's decisions as JSON; return the exit status."""
+    session_fields = require_object(
+        json.loads((directory / SESSION_NAME).read_text(encoding="utf-8")), SESSION_NAME,
+    )
+    review_path = Path(read_required_text(session_fields, "review"))
+    decisions = collect_decisions(directory, review_path)
+    print(json.dumps({"decisions": [asdict(decision) for decision in decisions]}, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -549,7 +569,8 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         DETACH_FLAG, action="store_true", help="serve from a process of its own and return once it serves",
     )
     for name, help_text in (("wait", "block until the user sends something"),
-                            ("check-draft", "check draft.json against the pull request diff")):
+                            ("check-draft", "check draft.json against the pull request diff"),
+                            ("decisions", "print what the user decided about the findings")):
         subparser = subparsers.add_parser(name, help=help_text)
         subparser.add_argument("directory", help="directory the session runs in")
     reply_parser = subparsers.add_parser("reply", help="reply to a comment")
@@ -572,6 +593,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return run_wait(directory, Path(__file__).resolve())
         if args.command == "check-draft":
             return check_draft(directory)
+        if args.command == "decisions":
+            return print_decisions(directory)
         write_reply(directory, args.id, Path(args.file).read_text(encoding="utf-8"))
         print(f"replied to {args.id}")
     except (ValueError, OSError, RuntimeError) as error:
