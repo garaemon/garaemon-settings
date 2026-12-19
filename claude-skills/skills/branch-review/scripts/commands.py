@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -26,6 +28,26 @@ GITHUB_HOST_VARIABLE = "GH_HOST"
 # page with a full one cannot spin this forever.
 GITHUB_PAGE_SIZE = 100
 MAX_PAGE_COUNT = 100
+
+# The ref `gh pr checkout` tracks for a fork pull request it may not push to.
+PULL_REQUEST_HEAD_REF = re.compile(r"refs/pull/(\d+)/head")
+LOCAL_BRANCH_PREFIX = "refs/heads/"
+
+
+@dataclass(frozen=True)
+class HeadBranch:
+    """A branch on GitHub that a pull request can name as its head."""
+
+    owner: str
+    branch: str
+
+
+@dataclass(frozen=True)
+class PullRequestHead:
+    """A checkout of refs/pull/<number>/head, which names the pull request itself."""
+
+    repository: str
+    number: int
 
 
 def select_text_options(input_text: str | None, preserve_newlines: bool) -> dict[str, Any]:
@@ -177,42 +199,61 @@ def detect_repository() -> str | None:
     return parse_repository_from_remote_url(url)
 
 
-def split_upstream_reference(upstream: str, local_branch: str) -> tuple[str, str]:
-    """Return the (remote, branch) an `@{upstream}` value names.
+def parse_head_reference(
+    local_branch: str,
+    tracked_remote: str,
+    merge_ref: str,
+    remote_urls: Mapping[str, str],
+) -> HeadBranch | PullRequestHead | None:
+    """Return where a branch lives on GitHub, read from its branch config.
 
-    A value without a slash comes from `branch.<name>.remote = .`, a branch that
-    tracks another local branch and so names no remote. That case and an unset
-    upstream both fall back to origin and the local branch name.
+    tracked_remote and merge_ref are `branch.<name>.remote` and
+    `branch.<name>.merge`, empty when unset. tracked_remote is a remote name or,
+    as `gh pr checkout` writes for a fork, a URL. An unset remote and `.` (a
+    branch tracking another local branch) fall back to origin and local_branch.
+    Returns None when the remote names no GitHub repository.
     """
-    remote, separator, remote_branch = upstream.partition("/")
-    if not separator:
-        return "origin", local_branch
-    return remote, remote_branch or local_branch
+    tracks_remote = tracked_remote not in ("", ".")
+    if tracks_remote:
+        url = remote_urls.get(tracked_remote, tracked_remote)
+        branch = merge_ref.removeprefix(LOCAL_BRANCH_PREFIX) or local_branch
+    else:
+        url = remote_urls.get("origin", "")
+        branch = local_branch
+    repository = parse_repository_from_remote_url(url)
+    if repository is None:
+        return None
+    pull_request_match = PULL_REQUEST_HEAD_REF.fullmatch(merge_ref)
+    if tracks_remote and pull_request_match:
+        return PullRequestHead(repository, int(pull_request_match.group(1)))
+    return HeadBranch(repository.split("/", 1)[0], branch)
+
+
+def read_git_config(key: str) -> str:
+    """Return a git config value, or an empty string when it is unset."""
+    return run_command(["git", "config", "--get", key], check=False).strip()
 
 
 @lru_cache(maxsize=None)
-def detect_head_reference() -> tuple[str, str] | None:
-    """Return (owner, branch) naming where the current branch lives on GitHub.
+def detect_head_reference() -> HeadBranch | PullRequestHead | None:
+    """Return where the current branch lives on GitHub.
 
-    The owner comes from the remote the branch tracks rather than from origin,
-    because create-pr pushes a fork branch while origin stays the upstream
-    repository. Returns None on a detached HEAD or a remote-less checkout.
+    Reads the branch config rather than `@{upstream}`: `gh pr checkout` tracks a
+    fork pull request through a ref no remote-tracking branch stores, and git
+    refuses to resolve `@{upstream}` for it. Returns None on a detached HEAD or a
+    remote-less checkout.
     """
     local_branch = run_command(
         ["git", "rev-parse", "--abbrev-ref", "HEAD"], check=False
     ).strip()
     if not local_branch or local_branch == "HEAD":
         return None
-    upstream = run_command(
-        ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
-        check=False,
-    ).strip()
-    remote, branch = split_upstream_reference(upstream, local_branch)
-    url = run_command(["git", "remote", "get-url", remote], check=False).strip()
-    repository = parse_repository_from_remote_url(url)
-    if repository is None:
-        return None
-    return repository.split("/", 1)[0], branch
+    return parse_head_reference(
+        local_branch,
+        read_git_config(f"branch.{local_branch}.remote"),
+        read_git_config(f"branch.{local_branch}.merge"),
+        read_remote_urls(),
+    )
 
 
 def select_remote_for_repository(
@@ -297,6 +338,43 @@ def query_open_pull_request(
     return select_open_pull_request(output)
 
 
+def select_pull_request(output: str) -> dict[str, Any] | None:
+    """Return the open pull request in a REST object response, or None.
+
+    A closed one counts as none: refs/pull/<number>/head outlives the pull
+    request, so a checkout can still name one merged since.
+    """
+    try:
+        payload = json.loads(output) if output.strip() else None
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict) or not carries_review_fields(payload):
+        return None
+    return payload if payload.get("state") == "open" else None
+
+
+def query_pull_request(repository: str, number: int) -> dict[str, Any] | None:
+    """Return the pull request a repository holds under number, if it is open."""
+    output = run_gh_command(
+        ["gh", "api", f"repos/{repository}/pulls/{number}"], check=False
+    )
+    return select_pull_request(output)
+
+
+def find_open_pull_request_on(repository: str) -> dict[str, Any] | None:
+    """Return the open pull request repository holds for the current branch."""
+    head = detect_head_reference()
+    if isinstance(head, PullRequestHead):
+        # The number belongs to head.repository; on another one it names an
+        # unrelated pull request.
+        if head.repository != repository:
+            return None
+        return query_pull_request(repository, head.number)
+    if head is None:
+        return None
+    return query_open_pull_request(repository, head.owner, head.branch)
+
+
 def read_parent_repository(repository: str) -> str | None:
     """Return the repository a fork was made from, or None when it is no fork."""
     parent = run_gh_command(
@@ -317,8 +395,9 @@ def read_open_pull_request() -> dict[str, Any] | None:
     head = detect_head_reference()
     if repository is None or head is None:
         return None
-    owner, branch = head
-    pull_request = query_open_pull_request(repository, owner, branch)
+    if isinstance(head, PullRequestHead):
+        return query_pull_request(head.repository, head.number)
+    pull_request = query_open_pull_request(repository, head.owner, head.branch)
     if pull_request is not None:
         return pull_request
     # A checkout whose origin is the fork lists no pull request of its own: the
@@ -326,7 +405,7 @@ def read_open_pull_request() -> dict[str, Any] | None:
     parent = read_parent_repository(repository)
     if parent is None or parent == repository:
         return None
-    return query_open_pull_request(parent, owner, branch)
+    return query_open_pull_request(parent, head.owner, head.branch)
 
 
 def build_page_path(path: str, page: int) -> str:

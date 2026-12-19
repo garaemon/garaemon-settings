@@ -11,12 +11,15 @@ from unittest import mock
 
 import commands
 from commands import (
+    HeadBranch,
+    PullRequestHead,
     build_open_pull_request_path,
+    parse_head_reference,
     parse_repository_from_remote_url,
     read_open_pull_request,
     select_open_pull_request,
+    select_pull_request,
     select_remote_for_repository,
-    split_upstream_reference,
 )
 
 
@@ -25,10 +28,12 @@ def build_payload(*pull_requests: str) -> str:
     return f"[{', '.join(pull_requests)}]"
 
 
-def build_pull_request(number: int, repository: str = "owner/repo") -> str:
+def build_pull_request(
+    number: int, repository: str = "owner/repo", state: str = "open"
+) -> str:
     """Return one complete pull request object as JSON."""
     return (
-        f'{{"number": {number}, "html_url": "https://example/{number}", '
+        f'{{"number": {number}, "state": "{state}", "html_url": "https://example/{number}", '
         f'"base": {{"ref": "main", "repo": {{"full_name": "{repository}"}}}}}}'
     )
 
@@ -120,28 +125,65 @@ class BuildOpenPullRequestPathTest(unittest.TestCase):
         )
 
 
-class SplitUpstreamReferenceTest(unittest.TestCase):
-    """split_upstream_reference reads the remote and branch out of @{upstream}."""
+class ParseHeadReferenceTest(unittest.TestCase):
+    """parse_head_reference reads where the branch lives from its git config."""
 
-    def test_splits_a_remote_tracking_branch(self) -> None:
+    REMOTES = {
+        "origin": "https://github.com/owner/repo.git",
+        "fork": "git@github.com:contributor/repo.git",
+    }
+
+    def parse(self, remote: str, merge: str, local_branch: str = "feature") -> object:
+        """Parse the branch config of local_branch against REMOTES."""
+        return parse_head_reference(local_branch, remote, merge, self.REMOTES)
+
+    def test_reads_a_branch_tracking_origin(self) -> None:
         self.assertEqual(
-            split_upstream_reference("origin/feature", "feature"), ("origin", "feature")
+            self.parse("origin", "refs/heads/feature"), HeadBranch("owner", "feature")
         )
 
-    def test_keeps_slashes_in_the_branch_name(self) -> None:
+    def test_reads_the_owner_of_the_tracked_remote(self) -> None:
+        # create-pr pushes a fork branch while origin stays the upstream repository.
         self.assertEqual(
-            split_upstream_reference("fork/claude/fix-1", "claude/fix-1"),
-            ("fork", "claude/fix-1"),
+            self.parse("fork", "refs/heads/claude/fix-1"),
+            HeadBranch("contributor", "claude/fix-1"),
+        )
+
+    def test_reads_the_remote_branch_rather_than_the_local_name(self) -> None:
+        # `gh pr checkout` names the local branch "<owner>-<head>" when the head
+        # branch is called like the default branch.
+        self.assertEqual(
+            self.parse("origin", "refs/heads/main", "contributor-main"),
+            HeadBranch("owner", "main"),
+        )
+
+    def test_reads_a_remote_given_as_a_url(self) -> None:
+        # `gh pr checkout` stores the fork's URL as branch.<name>.remote when the
+        # maintainer may push to the pull request.
+        self.assertEqual(
+            self.parse("https://github.com/contributor/repo.git", "refs/heads/main"),
+            HeadBranch("contributor", "main"),
+        )
+
+    def test_reads_a_pull_request_head_ref(self) -> None:
+        # `gh pr checkout` tracks refs/pull/<number>/head on the base repository
+        # when the maintainer may not push to the fork.
+        self.assertEqual(
+            self.parse("origin", "refs/pull/12/head"), PullRequestHead("owner/repo", 12)
         )
 
     def test_falls_back_to_origin_when_no_upstream_is_set(self) -> None:
-        self.assertEqual(split_upstream_reference("", "feature"), ("origin", "feature"))
+        self.assertEqual(self.parse("", ""), HeadBranch("owner", "feature"))
 
     def test_falls_back_to_origin_for_a_local_tracking_branch(self) -> None:
-        # `branch.<name>.remote = .` tracks another local branch, so @{upstream}
-        # is a bare branch name. Reading it as a remote would ask git for the
-        # URL of a remote named "main".
-        self.assertEqual(split_upstream_reference("main", "feature"), ("origin", "feature"))
+        # `branch.<name>.remote = .` tracks another local branch, whose name says
+        # nothing about the branch on GitHub.
+        self.assertEqual(
+            self.parse(".", "refs/heads/main"), HeadBranch("owner", "feature")
+        )
+
+    def test_returns_none_for_a_remote_that_names_no_repository(self) -> None:
+        self.assertIsNone(self.parse("/srv/git/repo.git", "refs/heads/feature"))
 
 
 def read_field(value: object, *keys: str) -> object:
@@ -204,7 +246,11 @@ class SelectOpenPullRequestTest(unittest.TestCase):
 class ReadOpenPullRequestTest(unittest.TestCase):
     """read_open_pull_request asks origin first, then the fork's parent."""
 
-    def run_lookup(self, responses: dict[str, str]) -> tuple[object, list[str]]:
+    def run_lookup(
+        self,
+        responses: dict[str, str],
+        head: object = HeadBranch("fork", "feature"),
+    ) -> tuple[object, list[str]]:
         """Run the lookup against canned `gh api` output, returning the calls."""
         calls: list[str] = []
 
@@ -216,9 +262,7 @@ class ReadOpenPullRequestTest(unittest.TestCase):
 
         with mock.patch.object(commands, "run_gh_command", fake_run_gh_command), \
                 mock.patch.object(commands, "detect_repository", lambda: "fork/repo"), \
-                mock.patch.object(
-                    commands, "detect_head_reference", lambda: ("fork", "feature")
-                ):
+                mock.patch.object(commands, "detect_head_reference", lambda: head):
             return read_open_pull_request(), calls
 
     def test_returns_the_pull_request_the_origin_repository_lists(self) -> None:
@@ -257,6 +301,41 @@ class ReadOpenPullRequestTest(unittest.TestCase):
         pull_request, calls = self.run_lookup({"repos/fork/repo": "fork/repo\n"})
         self.assertIsNone(pull_request)
         self.assertEqual(len(calls), 2)
+
+
+    def test_reads_a_pull_request_head_by_its_number(self) -> None:
+        # A fork pull request checked out by `gh pr checkout` names no head
+        # branch to search for, only the pull request itself.
+        pull_request, calls = self.run_lookup(
+            {"repos/upstream/repo/pulls/12": build_pull_request(12, "upstream/repo")},
+            head=PullRequestHead("upstream/repo", 12),
+        )
+        self.assertEqual(read_field(pull_request, "number"), 12)
+
+    def test_asks_only_for_the_pull_request_head_number(self) -> None:
+        _, calls = self.run_lookup({}, head=PullRequestHead("upstream/repo", 12))
+        self.assertEqual(calls, ["repos/upstream/repo/pulls/12"])
+
+
+class SelectPullRequestTest(unittest.TestCase):
+    """select_pull_request reads one open pull request out of a REST object."""
+
+    def test_returns_an_open_pull_request(self) -> None:
+        self.assertEqual(read_field(select_pull_request(build_pull_request(12)), "number"), 12)
+
+    def test_returns_none_for_a_closed_pull_request(self) -> None:
+        # refs/pull/<number>/head outlives the pull request, so the checkout can
+        # name one that was merged or closed since.
+        self.assertIsNone(select_pull_request(build_pull_request(12, state="closed")))
+
+    def test_returns_none_for_empty_output(self) -> None:
+        self.assertIsNone(select_pull_request(""))
+
+    def test_returns_none_for_malformed_json(self) -> None:
+        self.assertIsNone(select_pull_request("not json"))
+
+    def test_returns_none_for_an_incomplete_object(self) -> None:
+        self.assertIsNone(select_pull_request('{"number": 12, "state": "open"}'))
 
 
 class SelectRemoteForRepositoryTest(unittest.TestCase):
