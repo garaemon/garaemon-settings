@@ -27,10 +27,7 @@ class ResolvePullRequestTargetTest(unittest.TestCase):
             list_commentable_lines,
             read_open_pull_request=lambda: PULL_REQUEST,
             detect_repository=lambda: "contributor/repo",
-            detect_head_reference=lambda: ("contributor", "feature"),
-            query_open_pull_request=lambda repository, owner, branch: (
-                (queried or {}).get(repository)
-            ),
+            find_open_pull_request_on=lambda repository: (queried or {}).get(repository),
         )
 
     def test_takes_both_from_the_overrides(self) -> None:

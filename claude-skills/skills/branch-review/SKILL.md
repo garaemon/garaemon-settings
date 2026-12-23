@@ -638,7 +638,7 @@ this shape:
     {
       "path": "src/main/index.ts",
       "line": 29,
-      "body": "### 2-1. IPC color inputs not validated\n\nThe `UPDATE_COLOR` handler accepts arbitrary strings...\n\nSuggestion: validate against `/^#[0-9A-Fa-f]{6}$/`."
+      "body": "### IPC color inputs not validated\n\nThe `UPDATE_COLOR` handler accepts arbitrary strings...\n\nSuggestion: validate against `/^#[0-9A-Fa-f]{6}$/`."
     }
   ]
 }
@@ -677,11 +677,14 @@ Rules for building the draft:
 - **`line`**: a line on the HEAD side of the diff; added and context lines
   inside a hunk are both anchorable. If a finding refers to a line outside the
   diff, move it to the nearest changed line in the same file, or to `body`.
-- **`body`**: use the heading format `### N-N. Short description`, followed by
+- **`body`**: use the heading format `### Short description`, followed by
   the explanation from the finding's `body` in `review.json`, polished for the
   author: drop remarks meant for the user, such as notes from your
   conversation. Keep each comment self-contained -- reviewers may read them
   individually, so repeat the context a reader needs rather than referring to
   "the finding above".
+- **Finding ids**: never write a finding id such as `4-1`, or a category
+  number, anywhere in the draft, including the top-level `body`. The ids only
+  index `REVIEW.md`, which the author of the pull request never sees.
 - **`event`**: never add one. Approving or requesting changes is the user's
   decision, made with "Submit review" on GitHub.

@@ -17,7 +17,7 @@ The draft file is the GitHub review payload with the boilerplate left out:
     {
       "body": "Overall comments, PR size notes, cross-cutting concerns.",
       "comments": [
-        {"path": "cmd/up.go", "line": 36, "body": "### 1-1. ..."}
+        {"path": "cmd/up.go", "line": 36, "body": "### Validate input ..."}
       ]
     }
 
