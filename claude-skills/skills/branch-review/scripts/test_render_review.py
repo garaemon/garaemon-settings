@@ -464,13 +464,26 @@ class CheckReviewTest(unittest.TestCase):
         self.assertTrue(any("3-1" in problem and "category 2" in problem
                             for problem in self.check(review)))
 
-    def test_rejects_ids_that_skip_a_number(self) -> None:
-        review = build_review(categories=[
-            {"number": 2, "name": "Security",
-             "findings": [build_finding(id="2-1"), build_finding(id="2-3")]},
-        ])
-        self.assertTrue(any("2-3" in problem and "2-2" in problem
-                            for problem in self.check(review)))
+    def check_security_ids(self, *finding_ids: str) -> list[str]:
+        findings = [build_finding(id=finding_id) for finding_id in finding_ids]
+        return self.check(build_review(categories=[
+            {"number": 2, "name": "Security", "findings": findings},
+        ]))
+
+    def test_accepts_the_gap_a_removed_finding_leaves(self) -> None:
+        self.assertEqual(self.check_security_ids("2-2", "2-4"), [])
+
+    def test_accepts_ascending_ids_past_nine(self) -> None:
+        self.assertEqual(self.check_security_ids("2-9", "2-10"), [])
+
+    def test_rejects_ids_out_of_ascending_order(self) -> None:
+        self.assertTrue(any("2-1" in problem and "2-3" in problem
+                            for problem in self.check_security_ids("2-3", "2-1")))
+
+    def test_rejects_an_id_without_a_positive_index(self) -> None:
+        for finding_id in ("2-0", "2-01", "2-a", "2-"):
+            with self.subTest(finding_id=finding_id):
+                self.assertTrue(any(finding_id in problem for problem in self.check_security_ids(finding_id)))
 
     def test_rejects_a_path_that_is_not_in_the_checkout(self) -> None:
         review = build_review(categories=[
