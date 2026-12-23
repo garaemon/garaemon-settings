@@ -41,7 +41,7 @@ numbered lists, and > quotes. Fences start at column 0, and lists stay flat
 because a nested item renders as a sibling in the HTML.
 
 Before writing anything the script checks the review for the mistakes a
-schema-valid file can still carry: ids out of sequence, a path that is not in
+schema-valid file can still carry: ids out of order, a path that is not in
 the checkout, a line past the end of its file, an unterminated code fence, a
 placeholder left in the title. It refuses to render while any remain, so the
 reports never carry a broken anchor.
@@ -183,8 +183,8 @@ def check_review(review: dict[str, Any], root: Path) -> list[str]:
     """
     problems = check_title(review["title"])
     for category in review["categories"]:
-        for index, finding in enumerate(category["findings"], start=1):
-            problems += check_finding_id(category, index, finding)
+        problems += check_finding_ids(category)
+        for finding in category["findings"]:
             problems += check_finding_text(finding)
             problems += check_finding_location(finding, root)
     problems += [
@@ -203,17 +203,32 @@ def check_title(title: str) -> list[str]:
     return []
 
 
-def check_finding_id(category: dict[str, Any], index: int, finding: dict[str, Any]) -> list[str]:
-    """Return problems with a finding id, which must be <category>-<index>."""
-    expected = f"{category['number']}-{index}"
-    if finding["id"] == expected:
-        return []
-    if not finding["id"].startswith(f"{category['number']}-"):
-        return [
-            f"finding {finding['id']} sits in category {category['number']} "
-            f"({category['name']}); its id must start with '{category['number']}-'"
-        ]
-    return [f"finding {finding['id']} should be {expected}: ids run 1, 2, 3 within a category"]
+def check_finding_ids(category: dict[str, Any]) -> list[str]:
+    """Return problems with a category's finding ids, which must be <category>-<index>, ascending.
+
+    Gaps are fine: a finding removed during a review session leaves one, and
+    the findings after it keep the ids that the conversation refers to.
+    """
+    number = category["number"]
+    problems: list[str] = []
+    previous_index = 0
+    for finding in category["findings"]:
+        finding_id = finding["id"]
+        if not finding_id.startswith(f"{number}-"):
+            problems.append(
+                f"finding {finding_id} sits in category {number} "
+                f"({category['name']}); its id must start with '{number}-'"
+            )
+            continue
+        index_match = re.fullmatch(r"[1-9][0-9]*", finding_id.removeprefix(f"{number}-"))
+        if index_match is None:
+            problems.append(f"finding {finding_id}: the id must end in a positive number, such as '{number}-1'")
+            continue
+        index = int(index_match.group())
+        if index <= previous_index:
+            problems.append(f"finding {finding_id} comes after {number}-{previous_index}: ids ascend within a category")
+        previous_index = max(previous_index, index)
+    return problems
 
 
 def check_finding_text(finding: dict[str, Any]) -> list[str]:

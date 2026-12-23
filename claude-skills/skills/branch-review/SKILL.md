@@ -71,6 +71,7 @@ command runs without a permission prompt.
 | `render_review_loop.py` | Rendering the `review.json` of every branch-review-loop iteration into one `REVIEW.md` and `REVIEW.html`; run by that skill, not by this one |
 | `render_walkthrough.py` | Rendering the `walkthrough.json` of the pr-walkthrough skill into `WALKTHROUGH.html`; run by that skill, not by this one |
 | `review_server.py` | Serving the review session, relaying the user's comments, and checking the review draft (Steps 5-6) |
+| `review_decisions.py` | Comparing the session's first and final `review.json` with the conversation, for `review_server.py decisions`; not run directly |
 | `serve_walkthrough.py` | Serving `WALKTHROUGH.html` and relaying the reader's questions and review comments; run by the pr-walkthrough skill, not by this one |
 | `walkthrough_schema.py`, `walkthrough_diagram.py`, `json_fields.py` | Checking `walkthrough.json` and drawing its flowchart for `render_walkthrough.py`; not run directly |
 | `diff_table.py` | Rendering a diff as unified and side-by-side tables for `render_walkthrough.py`; not run directly |
@@ -463,7 +464,8 @@ Rules for building the file:
   here, not as individual findings.
 - List the categories in the order of Step 3, numbered 1-10. Empty categories
   may be listed or left out; the reports omit them either way.
-- Number findings `<category>-<index>` (`2-1`, `2-2`, ...). Ids must be unique.
+- Number findings `<category>-<index>` (`2-1`, `2-2`, ...). Ids must be unique
+  and ascend within a category.
 - `path` is relative to the repository root and `line` is the line on the HEAD
   side. Leave both out for a finding that maps to no single line.
 - `body` and `overall_comments` are markdown. The renderer understands
@@ -573,14 +575,17 @@ each comment by changing `review.json`, never the code under review, which is
 often someone else's branch:
 
 - **`Drop this finding.`**, the exact text of the Drop button: remove the
-  finding from `review.json`.
+  finding from `review.json`. Keep the ids of the other findings, even when
+  that leaves a gap: the conversation and the `decisions` command below refer
+  to findings by id.
 - **A question**: answer it. Read the code again when you need to.
 - **Disagreement**: reconsider the finding against the code. Remove or
   rewrite it when the user is right; keep it and give the evidence when you
   still think it holds. Say plainly which you did.
 - **A comment on a line, or a request to add or reword a finding**:
   investigate what the user points at, then add a finding under its category
-  with the next free id, or rewrite the existing one. When the investigation
+  with an id above every id the category has used, including the ids of
+  removed findings, or rewrite the existing one. When the investigation
   shows no problem, say why and add nothing.
 
 Reply to every comment: write the reply as markdown into
@@ -594,6 +599,15 @@ The page reads `review.json` on every poll, so an edit shows within seconds.
 Run `render_review.py` again after the round, so `REVIEW.md` and `REVIEW.html`
 match. Comments on a removed finding move to the thread on the whole review.
 Reply text accepts the same markdown subset as `review.json`.
+
+The server keeps the first `review.json` it served as
+`review-initial.json` in the session directory. This command prints, as JSON,
+what the user decided about the findings: the ones they dropped, disputed, or
+asked for, each with its conversation:
+
+```bash
+uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.py decisions <scratchpad>/review-session
+```
 
 When the session cannot keep a background command, or no browser can reach
 `127.0.0.1`, skip Steps 5 and 6 and tell the user where `REVIEW.html` is.
