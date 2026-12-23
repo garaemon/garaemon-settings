@@ -211,6 +211,9 @@
   (vterm-keymap-exceptions '("C-c" "C-x" "C-u" "C-g" "C-l" "M-x" "M-o" "C-v" "M-v" "C-y" "M-y"
                              "C-k"))
   (vterm-always-compile-module t)
+  ;; Turn off the prompt suggestions of Claude Code. libvterm ignores SGR 2
+  ;; (faint), so a suggestion looks the same as typed input.
+  (vterm-environment '("CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false"))
   :config
   ;; The region-only copy commands live in lisp/my-vterm-copy.el so that
   ;; tests/my-vterm-copy-test.el can load them without pulling in the whole
