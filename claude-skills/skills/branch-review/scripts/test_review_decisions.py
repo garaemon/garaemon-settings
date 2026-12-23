@@ -15,6 +15,7 @@ import unittest
 from pathlib import PurePosixPath
 
 from json_value import JsonObject, read_object_list, read_required_text, require_object
+from render_review import check_review
 from review_decisions import (
     DROP_FINDING_TEXT,
     INITIAL_REVIEW_NAME,
@@ -83,6 +84,23 @@ class CollectDecisionsTest(DecisionTestCase):
         decision = collect_decisions(self.directory, self.review_path)[0]
         assert isinstance(decision, DroppedFinding)
         self.assertEqual(decision.finding.body, "Use `<=`.")
+
+    def test_should_report_only_the_drop_when_the_remaining_review_passes_the_check(self) -> None:
+        # The check once demanded ids without gaps, so Claude renumbered 5-2
+        # to 5-1 after a drop, and the decisions compared unrelated findings.
+        leaked_handle: JsonObject = {**OFF_BY_ONE, "id": "5-2", "title": "Leaked handle"}
+        self.write_review(build_review(OFF_BY_ONE, leaked_handle))
+        (self.directory / INITIAL_REVIEW_NAME).unlink()
+        snapshot_initial_review(self.directory, self.review_path)
+        (self.directory / "app.py").write_text("x\n" * 10, encoding="utf-8")
+        self.send_comment(DROP_FINDING_TEXT, finding="5-1")
+        remaining_review = build_review(leaked_handle)
+
+        self.write_review(remaining_review)
+
+        self.assertEqual(check_review(remaining_review, self.directory), [])
+        kinds = [decision.kind for decision in collect_decisions(self.directory, self.review_path)]
+        self.assertEqual(kinds, ["dropped"])
 
     def test_should_name_the_category_of_a_dropped_finding(self) -> None:
         self.send_comment(DROP_FINDING_TEXT, finding="5-1")

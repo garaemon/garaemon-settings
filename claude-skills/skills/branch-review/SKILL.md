@@ -467,7 +467,8 @@ Rules for building the file:
   here, not as individual findings.
 - List the categories in the order of Step 3, numbered 1-10. Empty categories
   may be listed or left out; the reports omit them either way.
-- Number findings `<category>-<index>` (`2-1`, `2-2`, ...). Ids must be unique.
+- Number findings `<category>-<index>` (`2-1`, `2-2`, ...). Ids must be unique
+  and ascend within a category.
 - `path` is relative to the repository root and `line` is the line on the HEAD
   side. Leave both out for a finding that maps to no single line.
 - `body` and `overall_comments` are markdown. The renderer understands
@@ -577,14 +578,17 @@ each comment by changing `review.json`, never the code under review, which is
 often someone else's branch:
 
 - **`Drop this finding.`**, the exact text of the Drop button: remove the
-  finding from `review.json`.
+  finding from `review.json`. Keep the ids of the other findings, even when
+  that leaves a gap: the conversation and the `decisions` command below refer
+  to findings by id.
 - **A question**: answer it. Read the code again when you need to.
 - **Disagreement**: reconsider the finding against the code. Remove or
   rewrite it when the user is right; keep it and give the evidence when you
   still think it holds. Say plainly which you did.
 - **A comment on a line, or a request to add or reword a finding**:
   investigate what the user points at, then add a finding under its category
-  with the next free id, or rewrite the existing one. When the investigation
+  with an id above every id the category has used, including the ids of
+  removed findings, or rewrite the existing one. When the investigation
   shows no problem, say why and add nothing.
 
 Reply to every comment: write the reply as markdown into
@@ -637,7 +641,7 @@ this shape:
     {
       "path": "src/main/index.ts",
       "line": 29,
-      "body": "### 2-1. IPC color inputs not validated\n\nThe `UPDATE_COLOR` handler accepts arbitrary strings...\n\nSuggestion: validate against `/^#[0-9A-Fa-f]{6}$/`."
+      "body": "### IPC color inputs not validated\n\nThe `UPDATE_COLOR` handler accepts arbitrary strings...\n\nSuggestion: validate against `/^#[0-9A-Fa-f]{6}$/`."
     }
   ]
 }
@@ -676,12 +680,15 @@ Rules for building the draft:
 - **`line`**: a line on the HEAD side of the diff; added and context lines
   inside a hunk are both anchorable. If a finding refers to a line outside the
   diff, move it to the nearest changed line in the same file, or to `body`.
-- **`body`**: use the heading format `### N-N. Short description`, followed by
+- **`body`**: use the heading format `### Short description`, followed by
   the explanation from the finding's `body` in `review.json`, polished for the
   author: drop remarks meant for the user, such as notes from your
   conversation. Keep each comment self-contained -- reviewers may read them
   individually, so repeat the context a reader needs rather than referring to
   "the finding above".
+- **Finding ids**: never write a finding id such as `4-1`, or a category
+  number, anywhere in the draft, including the top-level `body`. The ids only
+  index `REVIEW.md`, which the author of the pull request never sees.
 - **`event`**: never add one. Approving or requesting changes is the user's
   decision, made with "Submit review" on GitHub.
 
