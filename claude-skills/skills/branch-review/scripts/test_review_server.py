@@ -120,20 +120,26 @@ class SessionTestCase(unittest.TestCase):
 KNOWN_HIGHLIGHT_LANGUAGES = ["py", "el", "makefile"]
 
 
+def extract_page_function(name: str) -> str:
+    """Return the source of one top-level function of the page's script."""
+    template_text = PAGE_TEMPLATE_PATH.read_text(encoding="utf-8")
+    function_match = re.search(rf"\n  function {re.escape(name)}\(.*?\n  \}}\n", template_text, re.DOTALL)
+    if function_match is None:
+        raise AssertionError(f"{name} is missing from the page template")
+    return function_match.group(0)
+
+
 def run_select_highlight_language(paths: list[str]) -> list[str]:
     """Returns what the page's selectHighlightLanguage gives for each path.
 
     The function is cut out of the served template and run in node against a
     stub highlight.js, so the test exercises the code the browser runs.
     """
-    template_text = PAGE_TEMPLATE_PATH.read_text(encoding="utf-8")
-    function_match = re.search(r"\n  function selectHighlightLanguage\(path\) \{\n.*?\n  \}\n", template_text, re.DOTALL)
-    if function_match is None:
-        raise AssertionError("selectHighlightLanguage is missing from the page template")
+    function_source = extract_page_function("selectHighlightLanguage")
     script = (
         f"const known = {json.dumps(KNOWN_HIGHLIGHT_LANGUAGES)};\n"
         "const window = { hljs: { getLanguage: (name) => known.includes(name) } };\n"
-        f"{function_match.group(0)}\n"
+        f"{function_source}\n"
         f"console.log(JSON.stringify({json.dumps(paths)}.map(selectHighlightLanguage)));\n"
     )
     completed = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
