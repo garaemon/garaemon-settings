@@ -35,11 +35,13 @@ from review_server import (
     ReviewView,
     SessionState,
     SessionInfo,
+    DraftEdit,
     build_state,
     create_review_server,
     main,
     publish_draft,
     read_diff_files,
+    save_draft_edit,
 )
 from json_value import JsonObject, JsonValue
 from serve_walkthrough import COMMENT_KIND, ListenerState, append_message, select_deliverable
@@ -118,20 +120,26 @@ class SessionTestCase(unittest.TestCase):
 KNOWN_HIGHLIGHT_LANGUAGES = ["py", "el", "makefile"]
 
 
+def extract_page_function(name: str) -> str:
+    """Return the source of one top-level function of the page's script."""
+    template_text = PAGE_TEMPLATE_PATH.read_text(encoding="utf-8")
+    function_match = re.search(rf"\n  function {re.escape(name)}\(.*?\n  \}}\n", template_text, re.DOTALL)
+    if function_match is None:
+        raise AssertionError(f"{name} is missing from the page template")
+    return function_match.group(0)
+
+
 def run_select_highlight_language(paths: list[str]) -> list[str]:
     """Returns what the page's selectHighlightLanguage gives for each path.
 
     The function is cut out of the served template and run in node against a
     stub highlight.js, so the test exercises the code the browser runs.
     """
-    template_text = PAGE_TEMPLATE_PATH.read_text(encoding="utf-8")
-    function_match = re.search(r"\n  function selectHighlightLanguage\(path\) \{\n.*?\n  \}\n", template_text, re.DOTALL)
-    if function_match is None:
-        raise AssertionError("selectHighlightLanguage is missing from the page template")
+    function_source = extract_page_function("selectHighlightLanguage")
     script = (
         f"const known = {json.dumps(KNOWN_HIGHLIGHT_LANGUAGES)};\n"
         "const window = { hljs: { getLanguage: (name) => known.includes(name) } };\n"
-        f"{function_match.group(0)}\n"
+        f"{function_source}\n"
         f"console.log(JSON.stringify({json.dumps(paths)}.map(selectHighlightLanguage)));\n"
     )
     completed = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
@@ -151,6 +159,36 @@ class SelectHighlightLanguageTest(unittest.TestCase):
 
     def test_should_leave_an_unknown_extension_plain(self) -> None:
         self.assertEqual(run_select_highlight_language(["notes.unknown"]), [""])
+
+
+def run_build_draft_payload(comment_index: int | None, text: str) -> JsonObject:
+    """Return what the page posts when the user saves text over one part of a two-comment draft."""
+    draft = {"version": "7", "body": "Summary.", "comments": [{"body": "First."}, {"body": "Second."}]}
+    edit = {"draft": draft, "commentIndex": comment_index, "text": text}
+    script = (
+        f"{extract_page_function('buildDraftPayload')}\n"
+        f"console.log(JSON.stringify(buildDraftPayload({json.dumps(edit)})));\n"
+    )
+    completed = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+    return json.loads(completed.stdout)
+
+
+@unittest.skipUnless(shutil.which("node"), "node runs the page's JavaScript")
+class BuildDraftPayloadTest(unittest.TestCase):
+    def test_should_replace_only_the_edited_comment(self) -> None:
+        self.assertEqual(
+            run_build_draft_payload(1, "Edited."),
+            {"draft_version": "7", "body": "Summary.", "comments": ["First.", "Edited."]},
+        )
+
+    def test_should_replace_the_first_comment(self) -> None:
+        self.assertEqual(run_build_draft_payload(0, "Edited.")["comments"], ["Edited.", "Second."])
+
+    def test_should_replace_only_the_summary(self) -> None:
+        self.assertEqual(
+            run_build_draft_payload(None, "Edited."),
+            {"draft_version": "7", "body": "Edited.", "comments": ["First.", "Second."]},
+        )
 
 
 class ReadDiffFilesTest(unittest.TestCase):
@@ -329,6 +367,67 @@ class PublishDraftTest(SessionTestCase):
             publish_draft(self.directory, version, None)
 
 
+class SaveDraftEditTest(SessionTestCase):
+    def test_should_replace_the_summary(self) -> None:
+        version = self.write_draft()
+
+        save_draft_edit(self.directory, version, DraftEdit(body="Edited summary.", comment_bodies=("Edited.",)))
+
+        self.assertEqual(require_draft_view(build_state(self.directory, self.session)).body, "Edited summary.")
+
+    def test_should_replace_a_comment_body(self) -> None:
+        version = self.write_draft()
+
+        save_draft_edit(self.directory, version, DraftEdit(body="", comment_bodies=("Use `<=` here.",)))
+
+        comment = require_draft_view(build_state(self.directory, self.session)).comments[0]
+        self.assertEqual(comment.body, "Use `<=` here.")
+
+    def test_should_keep_the_anchor_of_a_comment(self) -> None:
+        version = self.write_draft()
+
+        save_draft_edit(self.directory, version, DraftEdit(body="", comment_bodies=("Edited.",)))
+
+        comment = require_draft_view(build_state(self.directory, self.session)).comments[0]
+        self.assertEqual((comment.path, comment.line), ("app.py", 2))
+
+    def test_should_answer_the_new_version(self) -> None:
+        version = self.write_draft()
+
+        saved = save_draft_edit(self.directory, version, DraftEdit(body="", comment_bodies=("Edited.",)))
+
+        self.assertEqual(saved.version, require_draft_view(build_state(self.directory, self.session)).version)
+
+    def test_should_refuse_a_draft_that_changed_since_the_user_read_it(self) -> None:
+        self.write_draft()
+
+        with self.assertRaisesRegex(ValueError, "changed"):
+            save_draft_edit(self.directory, "stale", DraftEdit(body="", comment_bodies=("Edited.",)))
+
+    def test_should_refuse_when_there_is_no_draft(self) -> None:
+        with self.assertRaisesRegex(ValueError, "no draft"):
+            save_draft_edit(self.directory, "1", DraftEdit(body="", comment_bodies=()))
+
+    def test_should_refuse_a_different_number_of_comments(self) -> None:
+        version = self.write_draft()
+
+        with self.assertRaisesRegex(ValueError, "1 comment"):
+            save_draft_edit(self.directory, version, DraftEdit(body="", comment_bodies=("a", "b")))
+
+    def test_should_refuse_an_empty_comment(self) -> None:
+        version = self.write_draft()
+
+        with self.assertRaisesRegex(ValueError, "non-empty"):
+            save_draft_edit(self.directory, version, DraftEdit(body="", comment_bodies=("  ",)))
+
+    def test_should_refuse_after_the_pending_review_exists(self) -> None:
+        version = self.write_draft()
+        publish_draft(self.directory, version, FakePublisher())
+
+        with self.assertRaisesRegex(ValueError, "already"):
+            save_draft_edit(self.directory, version, DraftEdit(body="", comment_bodies=("Edited.",)))
+
+
 class DraftRequestTest(SessionTestCase):
     def test_should_deliver_a_draft_request_at_once(self) -> None:
         append_message(self.directory, kind=DRAFT_REQUEST_KIND, text="Write the draft.")
@@ -439,6 +538,27 @@ class HttpTest(SessionTestCase):
         self.write_draft()
 
         self.assertEqual(self.request("/publish", {"draft_version": "stale"}).status, 409)
+
+    def test_should_save_an_edited_draft(self) -> None:
+        version = self.write_draft()
+
+        self.request("/draft", {"draft_version": version, "body": "Edited.", "comments": ["Edited comment."]})
+
+        self.assertEqual(json.loads(self.request("/state").body)["draft"]["body"], "Edited.")
+
+    def test_should_refuse_an_edit_of_a_stale_draft_with_409(self) -> None:
+        self.write_draft()
+
+        response = self.request("/draft", {"draft_version": "stale", "body": "", "comments": ["Edited."]})
+
+        self.assertEqual(response.status, 409)
+
+    def test_should_refuse_an_edit_whose_comments_are_not_text(self) -> None:
+        version = self.write_draft()
+
+        response = self.request("/draft", {"draft_version": version, "body": "", "comments": [3]})
+
+        self.assertEqual(response.status, 400)
 
     def test_should_answer_502_when_github_fails(self) -> None:
         self.publisher.error = RuntimeError("gh: HTTP 422")
