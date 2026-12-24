@@ -161,6 +161,36 @@ class SelectHighlightLanguageTest(unittest.TestCase):
         self.assertEqual(run_select_highlight_language(["notes.unknown"]), [""])
 
 
+def run_build_draft_payload(comment_index: int | None, text: str) -> JsonObject:
+    """Return what the page posts when the user saves text over one part of a two-comment draft."""
+    draft = {"version": "7", "body": "Summary.", "comments": [{"body": "First."}, {"body": "Second."}]}
+    edit = {"draft": draft, "commentIndex": comment_index, "text": text}
+    script = (
+        f"{extract_page_function('buildDraftPayload')}\n"
+        f"console.log(JSON.stringify(buildDraftPayload({json.dumps(edit)})));\n"
+    )
+    completed = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+    return json.loads(completed.stdout)
+
+
+@unittest.skipUnless(shutil.which("node"), "node runs the page's JavaScript")
+class BuildDraftPayloadTest(unittest.TestCase):
+    def test_should_replace_only_the_edited_comment(self) -> None:
+        self.assertEqual(
+            run_build_draft_payload(1, "Edited."),
+            {"draft_version": "7", "body": "Summary.", "comments": ["First.", "Edited."]},
+        )
+
+    def test_should_replace_the_first_comment(self) -> None:
+        self.assertEqual(run_build_draft_payload(0, "Edited.")["comments"], ["Edited.", "Second."])
+
+    def test_should_replace_only_the_summary(self) -> None:
+        self.assertEqual(
+            run_build_draft_payload(None, "Edited."),
+            {"draft_version": "7", "body": "Edited.", "comments": ["First.", "Second."]},
+        )
+
+
 class ReadDiffFilesTest(unittest.TestCase):
     def setUp(self) -> None:
         temporary_directory = tempfile.TemporaryDirectory()
