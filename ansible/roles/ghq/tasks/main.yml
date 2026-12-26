@@ -4,6 +4,10 @@
     ghq root
   args:
     executable: /bin/bash
+  # A task that check mode skips still registers rc 0 with an empty stdout,
+  # which would make ghq_root_path empty. The command only reads state, so it is
+  # safe to run under --check.
+  check_mode: false
   register: ghq_root_result
   changed_when: false
   failed_when: false
