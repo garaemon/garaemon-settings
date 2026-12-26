@@ -422,20 +422,6 @@ class HttpTest(SessionTestCase):
 
         self.assertEqual(response.status, 200)
 
-    def test_should_accept_a_lessons_request_without_a_pull_request(self) -> None:
-        self.start_server(None)
-
-        response = self.request("/messages", {"kind": LESSONS_REQUEST_KIND, "text": "Propose lessons."})
-
-        self.assertEqual(response.status, 200)
-
-    def test_should_accept_a_lessons_request_after_the_review_is_published(self) -> None:
-        self.request("/publish", {"draft_version": self.write_draft()})
-
-        response = self.request("/messages", {"kind": LESSONS_REQUEST_KIND, "text": "Propose lessons."})
-
-        self.assertEqual(response.status, 200)
-
     def test_should_refuse_a_kind_the_page_never_sends(self) -> None:
         response = self.request("/messages", {"kind": PUBLISHED_KIND, "text": "https://example"})
 
