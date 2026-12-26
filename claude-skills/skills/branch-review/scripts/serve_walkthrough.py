@@ -92,11 +92,13 @@ FINISH_KIND = "finish"
 RETRACT_KIND = "retract"
 POSTABLE_KINDS = (QUESTION_KIND, COMMENT_KIND)
 # review_server.py adds these. A draft request asks Claude to write the pull
-# request review; a published record says the user created it on GitHub.
+# request review; a lessons request asks for lessons from the user's decisions;
+# a published record says the user created the review on GitHub.
 DRAFT_REQUEST_KIND = "draft_request"
+LESSONS_REQUEST_KIND = "lessons_request"
 PUBLISHED_KIND = "published"
 # Claude gets these as soon as they arrive; comments wait for "Finish review".
-IMMEDIATE_KINDS = (QUESTION_KIND, DRAFT_REQUEST_KIND, PUBLISHED_KIND)
+IMMEDIATE_KINDS = (QUESTION_KIND, DRAFT_REQUEST_KIND, LESSONS_REQUEST_KIND, PUBLISHED_KIND)
 
 LOOPBACK_ADDRESS = "127.0.0.1"
 MAX_REQUEST_BYTES = 64 * 1024

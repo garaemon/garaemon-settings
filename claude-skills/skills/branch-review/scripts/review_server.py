@@ -18,7 +18,8 @@ until the user submits it on GitHub.
     review_server.py wait DIR
         Block until the user sends something; print it as JSON. Comments
         arrive when the user finishes a round. A "draft_request" (write the
-        draft now) and a "published" record (the pending review exists; its
+        draft now), a "lessons_request" (propose lessons from the user's
+        decisions) and a "published" record (the pending review exists; its
         text is the URL) arrive at once.
 
     review_server.py reply DIR --id m3 --file reply.md
@@ -79,6 +80,7 @@ from serve_walkthrough import (
     DETACH_FLAG,
     DRAFT_REQUEST_KIND,
     FINISH_KIND,
+    LESSONS_REQUEST_KIND,
     ListenerState,
     LOOPBACK_ADDRESS,
     PUBLISHED_KIND,
@@ -105,13 +107,13 @@ from serve_walkthrough import (
     write_reply,
 )
 
-__all__ = ["DRAFT_REQUEST_KIND", "PUBLISHED_KIND"]
+__all__ = ["DRAFT_REQUEST_KIND", "LESSONS_REQUEST_KIND", "PUBLISHED_KIND"]
 
 DRAFT_NAME = "draft.json"
 PUBLISHED_NAME = "published.json"
 SESSION_NAME = "session.json"
 PAGE_TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "templates" / "review_session.html"
-PAGE_KINDS = (COMMENT_KIND, DRAFT_REQUEST_KIND)
+PAGE_KINDS = (COMMENT_KIND, DRAFT_REQUEST_KIND, LESSONS_REQUEST_KIND)
 # Three lines around each change, as GitHub shows; a finding outside them is
 # listed above its file instead.
 DIFF_CONTEXT_LINES = 3

@@ -24,6 +24,7 @@ from post_review import DraftReview, PendingReview
 from review_server import (
     DRAFT_NAME,
     DRAFT_REQUEST_KIND,
+    LESSONS_REQUEST_KIND,
     PAGE_TEMPLATE_PATH,
     PUBLISHED_KIND,
     PUBLISHED_NAME,
@@ -440,6 +441,14 @@ class DraftRequestTest(SessionTestCase):
         self.assertEqual(select_deliverable(self.directory).messages, ())
 
 
+class LessonsRequestTest(SessionTestCase):
+    def test_should_deliver_a_lessons_request_at_once(self) -> None:
+        append_message(self.directory, kind=LESSONS_REQUEST_KIND, text="Propose lessons.")
+
+        delivered_kinds = [message.kind for message in select_deliverable(self.directory).messages]
+        self.assertEqual(delivered_kinds, [LESSONS_REQUEST_KIND])
+
+
 @dataclass(frozen=True)
 class Response:
     status: int
@@ -501,6 +510,14 @@ class HttpTest(SessionTestCase):
 
     def test_should_accept_a_draft_request(self) -> None:
         response = self.request("/messages", {"kind": DRAFT_REQUEST_KIND, "text": "Write the draft."})
+
+        self.assertEqual(response.status, 200)
+
+    def test_should_offer_a_button_that_asks_for_lessons(self) -> None:
+        self.assertIn('id="request-lessons"', self.request("/").body)
+
+    def test_should_accept_a_lessons_request(self) -> None:
+        response = self.request("/messages", {"kind": LESSONS_REQUEST_KIND, "text": "Propose lessons."})
 
         self.assertEqual(response.status, 200)
 
