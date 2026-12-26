@@ -1,5 +1,5 @@
-# Measures the Python test coverage and posts it as a sticky comment, which every
-# later push to the pull request updates in place.
+# Measures the Python and Emacs Lisp test coverage and posts it as a sticky
+# comment, which every later push to the pull request updates in place.
 name: Coverage
 
 on:
@@ -8,6 +8,7 @@ on:
     paths:
       - '**/*.py'
       - 'dotfiles/dot_local/bin/**'
+      - 'emacs.d/**/*.el'
       - '.github/workflows/coverage.yml'
       - 'pyproject.toml'
       - 'uv.lock'
@@ -20,7 +21,7 @@ concurrency:
 
 jobs:
   coverage:
-    name: Python coverage
+    name: Python and Emacs Lisp coverage
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -43,11 +44,21 @@ jobs:
         run: |
           bash -c 'source ./install.sh && install_chezmoi'
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
-      - name: Measure coverage
+      - name: Set up Emacs
+        uses: purcell/setup-emacs@master
+        with:
+          version: '31.1'
+      - name: Measure the ERT coverage
+        working-directory: emacs.d
+        run: |
+          emacs -Q --batch -l scripts/ert-coverage.el \
+            -f ert-coverage-run "${GITHUB_WORKSPACE}/ert.lcov"
+      - name: Measure the Python coverage and build the report
         env:
           BASE_REF: origin/${{ github.base_ref }}
         run: |
-          uv run --locked --python 3.12 scripts/coverage_report.py "${BASE_REF}" > coverage.md
+          uv run --locked --python 3.12 scripts/coverage_report.py "${BASE_REF}" \
+            --emacs-lisp-lcov ert.lcov > coverage.md
           cat coverage.md >> "${GITHUB_STEP_SUMMARY}"
       - name: Post coverage to the pull request
         if: env.CAN_COMMENT == 'true'
@@ -62,7 +73,7 @@ jobs:
         with:
           header: coverage
           message: |
-            ## Python Test Coverage
+            ## Test Coverage
 
             Coverage is unavailable because a step of the coverage job failed.
             See the [workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
