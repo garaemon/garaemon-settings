@@ -11,10 +11,8 @@ description: |
   the user can discuss the findings with Claude, drop false positives, and ask
   for ones Claude missed. Claude writes the pull request review as a draft, and
   the user's own click in the page creates it on GitHub as a pending review,
-  which the user reads and submits there. When the user clicks "Propose
-  lessons", Claude proposes lessons from the findings the user dropped,
-  disputed, or asked for: rules for CLAUDE.md, the review skill, or a linter,
-  and regression tests. Claude applies only the ones the user chooses.
+  which the user reads and submits there. On request, Claude also proposes
+  lessons from the user's decisions.
   The review can also be scoped to a narrower commit range: the last N commits, one
   commit, or an explicit range.
   Use this skill whenever the user wants a code review, says things like "review",
@@ -581,8 +579,8 @@ often someone else's branch:
 
 - **`Drop this finding.`**, the exact text of the Drop button: remove the
   finding from `review.json`. Keep the ids of the other findings, even when
-  that leaves a gap: the conversation and the `decisions` command below refer
-  to findings by id.
+  that leaves a gap: the conversation and the `decisions` command of Step 7
+  refer to findings by id.
 - **A question**: answer it. Read the code again when you need to.
 - **Disagreement**: reconsider the finding against the code. Remove or
   rewrite it when the user is right; keep it and give the evidence when you
@@ -604,15 +602,6 @@ The page reads `review.json` on every poll, so an edit shows within seconds.
 Run `render_review.py` again after the round, so `REVIEW.md` and `REVIEW.html`
 match. Comments on a removed finding move to the thread on the whole review.
 Reply text accepts the same markdown subset as `review.json`.
-
-The server keeps the first `review.json` it served as
-`review-initial.json` in the session directory. This command prints, as JSON,
-what the user decided about the findings: the ones they dropped, disputed, or
-asked for, each with its conversation:
-
-```bash
-uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.py decisions <scratchpad>/review-session
-```
 
 When the session cannot keep a background command, or no browser can reach
 `127.0.0.1`, skip Steps 5 to 7 and tell the user where `REVIEW.html` is.
@@ -702,7 +691,11 @@ changes, so the next review and the next change start from them.
 
 Start this step only when a `lessons_request` arrives. The user can click
 "Propose lessons" at any point of the session, with or without a pull request.
-Never start it in a delegated reviewer. List the decisions:
+Never start it in a delegated reviewer.
+
+The server keeps the first `review.json` it served as `review-initial.json` in
+the session directory. This command compares that copy with the current
+`review.json` and prints the user's decisions as JSON:
 
 ```bash
 uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.py decisions <scratchpad>/review-session
@@ -712,10 +705,22 @@ When the list is empty, or no decision teaches anything, tell the user so in
 one sentence. When the user clicks again, propose only the lessons you have not
 proposed yet.
 
-Read each decision with its `exchanges`, and ask what it teaches. Propose a
-lesson only where the same mistake could happen again. A finding dropped
-because the author will fix it in a follow-up pull request teaches nothing.
-Pick the target by what the decision shows:
+Each decision has a `kind`:
+
+- `dropped`: the user clicked "Drop", and the finding is gone.
+- `withdrawn`: you removed the finding without a "Drop", usually after the
+  user disputed it.
+- `revised`: you rewrote the finding.
+- `kept`: the user commented on the finding, and it stayed as it was.
+- `added`: the first review missed the finding.
+- `remark`: the user commented on a diff line or on the whole review.
+
+Read each decision with its conversation, and ask what it teaches. An `added`
+finding carries no conversation: look for the `remark` that led to it, and
+propose one lesson for the pair. Propose a lesson only where the same mistake
+could happen again. A finding dropped because the author will fix it in a
+follow-up pull request teaches nothing. Pick the target by what the decision
+shows:
 
 | The decision shows | Target |
 | --- | --- |
