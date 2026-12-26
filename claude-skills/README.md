@@ -42,6 +42,7 @@ Some ship Python helpers and need `uv` to run them.
 - [review-bot-prs](skills/review-bot-prs/SKILL.md) — Review open Dependabot, Renovate, and `github-actions[bot]` pull requests in the current repository: check the diff, CI, and version bump, look up every new version in the OSV database (CVE / GHSA) with a standard-library Python script (`check_cve.py`), and squash-merge only the PRs that pass every check. The script diffs an npm lockfile and workflow files itself; other ecosystems go through its single-package mode.
 - [improve-english](skills/improve-english/SKILL.md) — Improve English in changes bound for a PR: fix spelling in identifiers, smooth comment grammar, and translate Japanese comments into English, scoped to the diff against `origin/main`.
 - [technical-writing](skills/technical-writing/SKILL.md) — Checklist for applying Google's Technical Writing style to prose: README files, design docs, PR descriptions, commit messages, and comments.
+- [design-doc](skills/design-doc/SKILL.md) — Structure and content rules for a design document: open with the problem in concrete scenes that say which machine or actor does what, state requirements with testable pass conditions, map each requirement to a test, and introduce the implementation from the outside in.
 - [optimize-performance](skills/optimize-performance/SKILL.md) — Speed up code with a measure-first loop: ask the user how to measure, record a baseline, profile, apply one optimization at a time (lowering the computational complexity before caching or parallelism), verify that the results stay the same (preferably with a test, and asking the user when they change), measure again after each change, and keep a change only when its speedup justifies the complexity it adds.
 - [project-init](skills/project-init/SKILL.md) — Scaffold a new project from a language-specific template (Python, TypeScript/Node, Go), wiring up linters, formatters, git pre-commit hooks, a Claude Code `SessionStart` hook, and a GitHub Actions CI workflow so the project is lint-clean and CI-green from the first commit. New languages are added by dropping a directory under `templates/`.
 
@@ -111,8 +112,8 @@ which symlinks one skill at a time because the platform owns
 The skills fall into three groups.
 
 **Run unchanged**, because they read the checkout or the web and nothing else:
-`technical-writing`, `improve-english`, `fix-agent-todo`, `optimize-performance`,
-and `news-digest`.
+`technical-writing`, `design-doc`, `improve-english`, `fix-agent-todo`,
+`optimize-performance`, and `news-digest`.
 `project-init` also runs, as far as the toolchain the new project needs: it
 calls `npm install`, `go mod tidy`, and `pre-commit install`, and a cloud
 container ships the first two but not `pre-commit`.
