@@ -178,6 +178,15 @@
 
 (use-package browse-url)
 
+(defun my-setup-terminal-appearance ()
+  "Hide the editing aids and pick the icon font in a terminal buffer."
+  (display-line-numbers-mode -1)
+  (if (x-list-fonts "Monaco Nerd Font Mono")
+      (setq-local buffer-face-mode-face '(:family "Monaco Nerd Font Mono")))
+  (buffer-face-mode)
+  (display-fill-column-indicator-mode -1)
+  (setq-local show-trailing-whitespace nil))
+
 (use-package vterm
   :ensure t
   :after browse-url
@@ -234,15 +243,7 @@
     (let ((url (thing-at-point 'url)))
       (if url (browse-url url))))
 
-  :hook (vterm-mode . (lambda ()
-                        (display-line-numbers-mode -1)
-                        (if (x-list-fonts "Monaco Nerd Font Mono")
-                            (setq-local buffer-face-mode-face '(:family "Monaco Nerd Font Mono")))
-                        (buffer-face-mode)
-                        (display-fill-column-indicator-mode -1)
-                        (setq-local show-trailing-whitespace nil)
-                        ))
-  )
+  :hook (vterm-mode . my-setup-terminal-appearance))
 
 (use-package multi-vterm :ensure t
   :after (vterm))
