@@ -184,16 +184,24 @@ Tests stay with the component they exercise (`dotfiles-test.yml`,
 
 ## Coverage
 
-`.github/workflows/coverage.yml` measures the coverage of the Python tests on
-each pull request that changes Python code. It posts the report as one comment
-and updates that comment on every push. The report covers the whole repository
-and the changed lines. A low coverage does not fail the check.
+`.github/workflows/coverage.yml` measures the coverage of the Python and ERT
+tests on each pull request that changes Python or Emacs Lisp code. It posts the
+report as one comment and updates that comment on every push. The report covers
+the whole repository and the changed lines. A low coverage does not fail the
+check.
 
-Print the same report locally:
+The Emacs Lisp total counts only the files under `lisp/` and `benchmarks/` that
+a test loads. The report lists the other files, such as `init-*.el`, by name.
+
+Print the same report locally. The first command installs its Emacs packages
+into `emacs.d/.cache/`, apart from your own:
 
 ```sh
-uv run --locked scripts/coverage_report.py origin/main
+(cd emacs.d && emacs -Q --batch -l scripts/ert-coverage.el -f ert-coverage-run .cache/ert.lcov)
+uv run --locked scripts/coverage_report.py origin/main --emacs-lisp-lcov emacs.d/.cache/ert.lcov
 ```
+
+Leave out `--emacs-lisp-lcov` to report the Python coverage only.
 
 When you add a directory of Python tests, add it to `TEST_SUITES` in
 `scripts/coverage_report.py`.

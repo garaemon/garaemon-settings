@@ -2,9 +2,11 @@
 """Runs the Python tests under coverage.py and prints the coverage as Markdown.
 
 Usage: uv run --locked scripts/coverage_report.py [base ref]
+           [--emacs-lisp-lcov FILE]
 
-The report lists the total and a table of files. With a base ref, diff-cover
-adds the coverage of the lines changed since the merge base with that ref.
+The report lists the totals and a table of files. With a base ref, diff-cover
+adds the coverage of the lines changed since the merge base with that ref. The
+Emacs Lisp coverage comes from an LCOV file of emacs.d/scripts/ert-coverage.el.
 .github/workflows/coverage.yml posts the report to the pull request.
 
 The script still prints the report when a test suite fails, then exits with 1.
@@ -13,6 +15,7 @@ The script still prints the report when a test suite fails, then exits with 1.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -42,8 +45,15 @@ UNITTEST_ARGUMENTS = ("-m", "unittest", "discover", "-s", "scripts")
 # GitHub rejects a comment above 65536 characters. The rest of the report needs
 # the difference.
 MAX_CHANGED_LINES_LENGTH = 40_000
+DA_PATTERN = re.compile(r"DA:\d+,\d+")
 # The scripts under dot_local/bin carry no .py extension.
-SOURCE_PATHSPECS = ("*.py", "dotfiles/dot_local/bin/*")
+PYTHON_PATHSPECS = ("*.py", "dotfiles/dot_local/bin/*")
+EMACS_LISP_PATHSPECS = (
+    "emacs.d/init.el",
+    "emacs.d/early-init.el",
+    "emacs.d/lisp/*.el",
+    "emacs.d/benchmarks/*.el",
+)
 TEST_SUITES = (
     TestSuite(".", PYTEST_ARGUMENTS),
     TestSuite("dotfiles", PYTEST_ARGUMENTS),
@@ -80,8 +90,15 @@ ReportRequest = TotalsOnly | ChangedLines
 
 
 @dataclass(frozen=True)
+class Options:
+    request: ReportRequest
+    # Absolute.
+    emacs_lisp_lcov_files: tuple[Path, ...]
+
+
+@dataclass(frozen=True)
 class CoverageTotal:
-    """The line coverage of one file or of the whole repository."""
+    """The line coverage of one file or of all files in one language."""
 
     name: str
     covered_lines: int
@@ -90,13 +107,15 @@ class CoverageTotal:
 
 @dataclass(frozen=True)
 class CoverageSummary:
+    """The coverage of the files in one language."""
+
     total: CoverageTotal
     files: tuple[CoverageTotal, ...]
 
 
 def main(arguments: Sequence[str]) -> int:
     """Print the report and return 0, or 1 when a suite or a command fails."""
-    request = parse_request(arguments)
+    options = parse_options(arguments)
     with tempfile.TemporaryDirectory() as work_directory:
         suite_results = run_test_suites(TEST_SUITES, Path(work_directory))
         failed_results = [result for result in suite_results if not result.passed]
@@ -104,7 +123,7 @@ def main(arguments: Sequence[str]) -> int:
             print(result.output, file=sys.stderr)
             print(f"error: tests failed: {result.suite}", file=sys.stderr)
         try:
-            report = build_report(request, Path(work_directory))
+            report = build_report(options, Path(work_directory))
         except subprocess.CalledProcessError as error:
             print(f"error: {error}\n{error.stdout}{error.stderr}", file=sys.stderr)
             return 1
@@ -112,16 +131,28 @@ def main(arguments: Sequence[str]) -> int:
     return 1 if failed_results else 0
 
 
-def parse_request(arguments: Sequence[str]) -> ReportRequest:
-    parser = argparse.ArgumentParser(description="Report the Python test coverage.")
+def parse_options(arguments: Sequence[str]) -> Options:
+    parser = argparse.ArgumentParser(description="Report the test coverage.")
     parser.add_argument(
         "base_ref",
         nargs="?",
         default="",
         help="also report the lines changed since the merge base with this ref",
     )
-    base_ref: str = parser.parse_args(arguments).base_ref
-    return ChangedLines(base_ref=base_ref) if base_ref else TotalsOnly()
+    parser.add_argument(
+        "--emacs-lisp-lcov",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="also report the Emacs Lisp coverage in this LCOV file",
+    )
+    parsed_arguments = parser.parse_args(arguments)
+    base_ref: str = parsed_arguments.base_ref
+    lcov_files: list[str] = parsed_arguments.emacs_lisp_lcov
+    return Options(
+        request=ChangedLines(base_ref=base_ref) if base_ref else TotalsOnly(),
+        emacs_lisp_lcov_files=tuple(Path(file).absolute() for file in lcov_files),
+    )
 
 
 def run_test_suites(
@@ -151,35 +182,57 @@ def run_test_suite(suite: TestSuite, work_directory: Path) -> SuiteResult:
     )
 
 
-def build_report(request: ReportRequest, work_directory: Path) -> list[str]:
-    """Return the Markdown lines for the data files in work_directory."""
+def build_report(options: Options, work_directory: Path) -> list[str]:
+    """Return the Markdown lines for the Python data files in work_directory.
+
+    The Emacs Lisp files of options join the same report.
+    """
+    python_lcov_file = work_directory / "coverage.lcov"
+    summaries = [summarize_python(work_directory, python_lcov_file)]
+    unmeasured_section: list[str] = []
+    for lcov_file in options.emacs_lisp_lcov_files:
+        summary = summarize_lcov("Emacs Lisp", lcov_file.read_text(), REPO_ROOT)
+        summaries.append(summary)
+        source_files = list_source_files(REPO_ROOT, EMACS_LISP_PATHSPECS)
+        unmeasured_section += render_unmeasured_files(source_files, summary.files)
+    all_files = [file for summary in summaries for file in summary.files]
+    # The blank line keeps GitHub from joining two totals into one paragraph.
+    totals = [
+        line for summary in summaries for line in (render_total(summary.total), "")
+    ]
+    heading = ["## Test Coverage", "", *totals]
+    file_sections = [*render_file_table(all_files), *unmeasured_section]
+    request = options.request
+    match request:
+        case TotalsOnly():
+            return [*heading, *file_sections]
+        case ChangedLines(base_ref):
+            lcov_files = [python_lcov_file, *options.emacs_lisp_lcov_files]
+            markdown = measure_changed_lines(lcov_files, base_ref, REPO_ROOT)
+            folded_markdown = fold_snippets(markdown, MAX_CHANGED_LINES_LENGTH)
+            return [*heading, *demote_headings(folded_markdown), "", *file_sections]
+
+
+def summarize_python(work_directory: Path, lcov_file: Path) -> CoverageSummary:
+    """Combine the data files in work_directory, and also write them to lcov_file."""
     json_file = work_directory / "coverage.json"
-    lcov_file = work_directory / "coverage.lcov"
     environment = build_coverage_environment(work_directory)
     # Leave out untracked files, such as the Emacs packages in emacs.d/elpa.
-    include_option = f"--include={','.join(list_source_files(REPO_ROOT))}"
+    source_files = list_source_files(REPO_ROOT, PYTHON_PATHSPECS)
+    include_option = f"--include={','.join(source_files)}"
     for command in (
         build_coverage_command("combine"),
         build_coverage_command("json", include_option, "-o", str(json_file)),
         build_coverage_command("lcov", include_option, "-o", str(lcov_file)),
     ):
         run_command(command, REPO_ROOT, environment)
-    summary = parse_coverage_summary(json_file.read_text())
-    heading = ["## Python Test Coverage", "", render_total(summary.total), ""]
-    file_table = render_file_table(summary.files)
-    match request:
-        case TotalsOnly():
-            return [*heading, *file_table]
-        case ChangedLines(base_ref):
-            markdown = measure_changed_lines(lcov_file, base_ref, REPO_ROOT)
-            folded_markdown = fold_snippets(markdown, MAX_CHANGED_LINES_LENGTH)
-            return [*heading, *demote_headings(folded_markdown), "", *file_table]
+    return parse_coverage_summary(json_file.read_text())
 
 
-def list_source_files(repository: Path) -> list[str]:
-    """Return the tracked paths to report, relative to the repository root."""
+def list_source_files(repository: Path, pathspecs: Sequence[str]) -> list[str]:
+    """Return the tracked paths that match, relative to the repository root."""
     return subprocess.run(
-        ["git", "ls-files", "--", *SOURCE_PATHSPECS],
+        ["git", "ls-files", "--", *pathspecs],
         cwd=repository,
         check=True,
         capture_output=True,
@@ -210,7 +263,9 @@ def run_command(
     )
 
 
-def measure_changed_lines(lcov_file: Path, base_ref: str, repository: Path) -> str:
+def measure_changed_lines(
+    lcov_files: Sequence[Path], base_ref: str, repository: Path
+) -> str:
     """Return the diff-cover Markdown for the lines changed since base_ref.
 
     Raises CalledProcessError when diff-cover fails, such as for an unknown ref.
@@ -222,7 +277,7 @@ def measure_changed_lines(lcov_file: Path, base_ref: str, repository: Path) -> s
                 sys.executable,
                 "-m",
                 "diff_cover.diff_cover_tool",
-                str(lcov_file),
+                *map(str, lcov_files),
                 f"--compare-branch={base_ref}",
                 "--format",
                 f"markdown:{markdown_file}",
@@ -243,6 +298,43 @@ def parse_coverage_summary(report_json: str) -> CoverageSummary:
             parse_total(path, read_object(file, path).get("summary"))
             for path, file in files.items()
         ),
+    )
+
+
+def summarize_lcov(language: str, lcov: str, repository: Path) -> CoverageSummary:
+    """Count the lines of an LCOV report whose paths lie in repository.
+
+    Raises ValueError for a malformed report, or for one without any file.
+    """
+    records = [record for record in lcov.split("end_of_record") if record.strip()]
+    if not records:
+        raise ValueError(f"the {language} LCOV report lists no file")
+    files = tuple(summarize_lcov_record(record, repository) for record in records)
+    return CoverageSummary(
+        total=CoverageTotal(
+            name=language,
+            covered_lines=sum(file.covered_lines for file in files),
+            executable_lines=sum(file.executable_lines for file in files),
+        ),
+        files=files,
+    )
+
+
+def summarize_lcov_record(record: str, repository: Path) -> CoverageTotal:
+    lines = record.strip().splitlines()
+    source_paths = [
+        line.removeprefix("SF:") for line in lines if line.startswith("SF:")
+    ]
+    if len(source_paths) != 1:
+        raise ValueError(f"expected one SF line in the LCOV record: {record:.200}")
+    # A line record is DA:<line number>,<hits>.
+    hits = [int(line.split(",")[1]) for line in lines if DA_PATTERN.fullmatch(line)]
+    if len(hits) != sum(line.startswith("DA:") for line in lines):
+        raise ValueError(f"malformed DA line in the LCOV record of {source_paths[0]}")
+    return CoverageTotal(
+        name=Path(source_paths[0]).relative_to(repository).as_posix(),
+        covered_lines=sum(hit > 0 for hit in hits),
+        executable_lines=len(hits),
     )
 
 
@@ -310,6 +402,26 @@ def render_file_table(files: Sequence[CoverageTotal]) -> list[str]:
         "| File | Coverage | Covered lines |",
         "| --- | ---: | ---: |",
         *rows,
+        "",
+        "</details>",
+    ]
+
+
+def render_unmeasured_files(
+    source_files: Sequence[str], measured_files: Sequence[CoverageTotal]
+) -> list[str]:
+    """Return a collapsible list of the source files missing from the coverage."""
+    measured_names = {file.name for file in measured_files}
+    unmeasured_files = [path for path in source_files if path not in measured_names]
+    if not unmeasured_files:
+        return []
+    return [
+        "",
+        "<details>",
+        f"<summary>{len(unmeasured_files)} Emacs Lisp files without coverage data"
+        " (not in the total)</summary>",
+        "",
+        *(f"- {path}" for path in unmeasured_files),
         "",
         "</details>",
     ]

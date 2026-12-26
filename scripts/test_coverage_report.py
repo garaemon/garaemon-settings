@@ -16,6 +16,7 @@ from coverage_report import (
     ChangedLines,
     CoverageSummary,
     CoverageTotal,
+    Options,
     SuiteResult,
     TestSuite,
     TotalsOnly,
@@ -61,15 +62,54 @@ ISOLATED_ENVIRONMENT = {
 }
 
 
-class ParseRequestTest(unittest.TestCase):
+class ParseOptionsTest(unittest.TestCase):
     def test_should_report_totals_only_without_base_ref(self) -> None:
-        self.assertEqual(coverage_report.parse_request([]), TotalsOnly())
+        self.assertEqual(
+            coverage_report.parse_options([]),
+            Options(request=TotalsOnly(), emacs_lisp_lcov_files=()),
+        )
 
     def test_should_report_changed_lines_with_base_ref(self) -> None:
         self.assertEqual(
-            coverage_report.parse_request(["origin/main"]),
+            coverage_report.parse_options(["origin/main"]).request,
             ChangedLines(base_ref="origin/main"),
         )
+
+    def test_should_resolve_emacs_lisp_lcov_file(self) -> None:
+        self.assertEqual(
+            coverage_report.parse_options(
+                ["--emacs-lisp-lcov", "ert.lcov"]
+            ).emacs_lisp_lcov_files,
+            (Path.cwd() / "ert.lcov",),
+        )
+
+
+class SummarizeLcovTest(unittest.TestCase):
+    def test_should_count_lines_of_each_file(self) -> None:
+        lcov = (
+            "SF:/repo/emacs.d/lisp/a.el\nDA:1,2\nDA:2,0\nend_of_record\n"
+            "SF:/repo/emacs.d/lisp/b.el\nDA:7,1\nend_of_record\n"
+        )
+        self.assertEqual(
+            coverage_report.summarize_lcov("Emacs Lisp", lcov, Path("/repo")),
+            CoverageSummary(
+                total=CoverageTotal("Emacs Lisp", covered_lines=2, executable_lines=3),
+                files=(
+                    CoverageTotal("emacs.d/lisp/a.el", 1, 2),
+                    CoverageTotal("emacs.d/lisp/b.el", 1, 1),
+                ),
+            ),
+        )
+
+    def test_should_reject_empty_report(self) -> None:
+        with self.assertRaises(ValueError):
+            coverage_report.summarize_lcov("Emacs Lisp", "", Path("/repo"))
+
+    def test_should_reject_malformed_line_record(self) -> None:
+        with self.assertRaises(ValueError):
+            coverage_report.summarize_lcov(
+                "Emacs Lisp", "SF:/repo/a.el\nDA:1\nend_of_record\n", Path("/repo")
+            )
 
 
 class ParseCoverageSummaryTest(unittest.TestCase):
@@ -114,6 +154,22 @@ class RenderTest(unittest.TestCase):
                 "| scripts/c.py | 50.0% | 1 / 2 |",
                 "| scripts/b.py | 100.0% | 4 / 4 |",
             ],
+        )
+
+    def test_should_list_files_without_coverage_data(self) -> None:
+        self.assertEqual(
+            coverage_report.render_unmeasured_files(
+                ["scripts/a.py", "scripts/z.py"], SAMPLE_SUMMARY.files
+            )[-3],
+            "- scripts/z.py",
+        )
+
+    def test_should_omit_unmeasured_section_when_every_file_is_measured(self) -> None:
+        self.assertEqual(
+            coverage_report.render_unmeasured_files(
+                ["scripts/a.py"], SAMPLE_SUMMARY.files
+            ),
+            [],
         )
 
     def test_should_demote_headings_only(self) -> None:
@@ -244,12 +300,24 @@ class RepositoryTest(unittest.TestCase):
 
     def test_should_list_tracked_files_only(self) -> None:
         (self.repository / "untracked.py").write_text("first = 1\n")
-        self.assertEqual(coverage_report.list_source_files(self.repository), ["a.py"])
+        self.assertEqual(
+            coverage_report.list_source_files(self.repository, ("*.py",)), ["a.py"]
+        )
 
     @unittest.skipUnless(HAS_DIFF_COVER, "diff-cover is not installed")
     def test_should_count_changed_lines_only(self) -> None:
         markdown = coverage_report.measure_changed_lines(
-            self.lcov_file, "HEAD", self.repository
+            [self.lcov_file], "HEAD", self.repository
+        )
+        self.assertIn("**Coverage**: 50%", markdown)
+
+    @unittest.skipUnless(HAS_DIFF_COVER, "diff-cover is not installed")
+    def test_should_match_absolute_paths_of_lcov(self) -> None:
+        self.lcov_file.write_text(
+            f"SF:{self.repository / 'a.py'}\nDA:2,1\nDA:3,0\nend_of_record\n"
+        )
+        markdown = coverage_report.measure_changed_lines(
+            [self.lcov_file], "HEAD", self.repository
         )
         self.assertIn("**Coverage**: 50%", markdown)
 
@@ -257,7 +325,7 @@ class RepositoryTest(unittest.TestCase):
     def test_should_raise_on_unknown_base_ref(self) -> None:
         with self.assertRaises(subprocess.CalledProcessError):
             coverage_report.measure_changed_lines(
-                self.lcov_file, "no-such-ref", self.repository
+                [self.lcov_file], "no-such-ref", self.repository
             )
 
     def run_sample_suite(self, script: str) -> SuiteResult:
@@ -274,7 +342,7 @@ class RepositoryTest(unittest.TestCase):
         self.run_sample_suite("a.py")
         with mock.patch.object(coverage_report, "REPO_ROOT", self.repository):
             return coverage_report.build_report(
-                coverage_report.parse_request(arguments), self.repository
+                coverage_report.parse_options(arguments), self.repository
             )
 
     @unittest.skipUnless(HAS_DIFF_COVER, "the dev group is not installed")
@@ -305,6 +373,32 @@ class RepositoryTest(unittest.TestCase):
         self.assertEqual(
             [line.strip() for line in report if line.strip() in expected_order],
             expected_order,
+        )
+
+    @unittest.skipUnless(HAS_DIFF_COVER, "the dev group is not installed")
+    def test_should_merge_emacs_lisp_into_report(self) -> None:
+        lisp_directory = self.repository / "emacs.d/lisp"
+        lisp_directory.mkdir(parents=True)
+        for name in ("measured.el", "unloaded.el"):
+            (lisp_directory / name).write_text("(message)\n(ignore)\n")
+        self.run_git("add", "emacs.d")
+        ert_lcov_file = self.repository / "ert.lcov"
+        ert_lcov_file.write_text(
+            f"SF:{lisp_directory / 'measured.el'}\nDA:1,1\nDA:2,0\nend_of_record\n"
+        )
+        expected_order = [
+            "**Python**: 66.7% (2 / 3 lines)",
+            "**Emacs Lisp**: 50.0% (1 / 2 lines)",
+            "- emacs&#46;d/lisp/measured&#46;el (50.0%): Missing lines 2",
+            "| emacs.d/lisp/measured.el | 50.0% | 1 / 2 |",
+            "| a.py | 66.7% | 2 / 3 |",
+            "- emacs.d/lisp/unloaded.el",
+        ]
+        report = self.build_sample_report(
+            "HEAD", "--emacs-lisp-lcov", str(ert_lcov_file)
+        )
+        self.assertEqual(
+            [line for line in report if line in expected_order], expected_order
         )
 
     @unittest.skipUnless(HAS_DIFF_COVER, "the dev group is not installed")
