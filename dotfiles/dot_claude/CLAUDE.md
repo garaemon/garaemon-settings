@@ -159,6 +159,13 @@ Follow Google's [Technical Writing](https://developers.google.com/tech-writing) 
 - Replace a run-on paragraph of related items with a bulleted or numbered list.
 - Introduce each list with a sentence that ends in a colon, and keep items parallel.
 
+Keep every explanation short and easy to scan. This rule also covers replies in the chat:
+
+- Lead with a one-sentence summary.
+- Put parallel facts in a bulleted list, one fact per bullet.
+- Cut details the reader does not need, or link to the document that holds them.
+- When you add a fact to existing prose, add a bullet instead of extending a sentence.
+
 For the full checklist (word choice, pronouns, paragraphs, lists and tables, audience), load the `technical-writing` skill.
 
 ## Development Workflow
