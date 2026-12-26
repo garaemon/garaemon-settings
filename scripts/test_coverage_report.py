@@ -52,9 +52,12 @@ SAMPLE_DIFF_COVER_MARKDOWN = (
 )
 SAMPLE_SUITE = TestSuite(directory="scripts", arguments=("-m", "unittest"))
 # Git hooks set variables such as GIT_DIR, which would point git at the real
-# repository.
+# repository. coverage.py sets COVERAGE_ variables when it measures these tests,
+# and a nested coverage.py would write into the outer measurement.
 ISOLATED_ENVIRONMENT = {
-    name: value for name, value in os.environ.items() if not name.startswith("GIT_")
+    name: value
+    for name, value in os.environ.items()
+    if not name.startswith(("GIT_", "COVERAGE_"))
 }
 
 
@@ -220,7 +223,7 @@ class RepositoryTest(unittest.TestCase):
         source_file.write_text("first = 1\n")
         self.run_git("add", "a.py")
         self.run_git("commit", "--quiet", "--message", "Commit")
-        source_file.write_text("first = 1\nsecond = 2\nthird = 3\n")
+        source_file.write_text("first = 1\nif first > 1:\n    third = 3\n")
         self.lcov_file = self.repository / "coverage.lcov"
         self.lcov_file.write_text("SF:a.py\nDA:1,1\nDA:2,1\nDA:3,0\nend_of_record\n")
 
@@ -256,6 +259,72 @@ class RepositoryTest(unittest.TestCase):
             coverage_report.measure_changed_lines(
                 self.lcov_file, "no-such-ref", self.repository
             )
+
+    def run_sample_suite(self, script: str) -> SuiteResult:
+        """Run a script of the repository under coverage.py as a test suite."""
+        (self.repository / "pyproject.toml").write_text(
+            "[tool.coverage.run]\nparallel = true\n"
+        )
+        with mock.patch.object(coverage_report, "REPO_ROOT", self.repository):
+            return coverage_report.run_test_suites(
+                [TestSuite(directory=".", arguments=(script,))], self.repository
+            )[0]
+
+    def build_sample_report(self, *arguments: str) -> list[str]:
+        self.run_sample_suite("a.py")
+        with mock.patch.object(coverage_report, "REPO_ROOT", self.repository):
+            return coverage_report.build_report(
+                coverage_report.parse_request(arguments), self.repository
+            )
+
+    @unittest.skipUnless(HAS_DIFF_COVER, "the dev group is not installed")
+    def test_should_mark_suite_with_nonzero_exit_as_failed(self) -> None:
+        (self.repository / "broken.py").write_text("raise SystemExit(1)\n")
+        self.assertFalse(self.run_sample_suite("broken.py").passed)
+
+    @unittest.skipUnless(HAS_DIFF_COVER, "the dev group is not installed")
+    def test_should_report_measured_total(self) -> None:
+        self.assertIn("**Python**: 66.7% (2 / 3 lines)", self.build_sample_report())
+
+    @unittest.skipUnless(HAS_DIFF_COVER, "the dev group is not installed")
+    def test_should_omit_changed_lines_without_base_ref(self) -> None:
+        self.assertNotIn("### Diff Coverage", self.build_sample_report())
+
+    @unittest.skipUnless(HAS_DIFF_COVER, "the dev group is not installed")
+    def test_should_order_sections_with_base_ref(self) -> None:
+        expected_order = [
+            "**Python**: 66.7% (2 / 3 lines)",
+            "### Diff Coverage",
+            "- **Coverage**: 50%",
+            "<summary>a&#46;py</summary>",
+            "! 3     third = 3",
+            "<summary>Coverage by file</summary>",
+            "| a.py | 66.7% | 2 / 3 |",
+        ]
+        report = self.build_sample_report("HEAD")
+        self.assertEqual(
+            [line.strip() for line in report if line.strip() in expected_order],
+            expected_order,
+        )
+
+    @unittest.skipUnless(HAS_DIFF_COVER, "the dev group is not installed")
+    def test_should_exit_with_1_when_diff_cover_fails(self) -> None:
+        standard_error = io.StringIO()
+        (self.repository / "pyproject.toml").write_text(
+            "[tool.coverage.run]\nparallel = true\n"
+        )
+        with (
+            mock.patch.object(coverage_report, "REPO_ROOT", self.repository),
+            mock.patch.object(
+                coverage_report, "TEST_SUITES", (TestSuite(".", ("a.py",)),)
+            ),
+            contextlib.redirect_stderr(standard_error),
+        ):
+            status = coverage_report.main(["no-such-ref"])
+        # The ref appears in the output only when diff-cover is what failed.
+        self.assertEqual(
+            (status, "no-such-ref" in standard_error.getvalue()), (1, True)
+        )
 
 
 if __name__ == "__main__":
