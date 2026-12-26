@@ -151,6 +151,7 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
 </select>
 <button type="button" class="button secondary" id="request-draft" disabled>Ask Claude for the review draft</button>
 <button type="button" class="button" id="publish-review" disabled>Create pending review on GitHub</button>
+<button type="button" class="button secondary" id="request-lessons" disabled>Propose lessons</button>
 </header>
 <div class="layout">
 <nav>
@@ -182,11 +183,13 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
   // The branch-review skill removes a finding when a comment says exactly this.
   const DROP_FINDING_TEXT = "Drop this finding.";
   const DRAFT_REQUEST_TEXT = "Write the pull request review draft.";
+  const LESSONS_REQUEST_TEXT = "Propose lessons from my decisions.";
+  const LESSONS_NOTICE_MILLISECONDS = 5000;
   const DRAFT_LANGUAGE_STORAGE_KEY = "review-session-draft-language";
 
   const session = {
     isAlive: true, files: [], state: null, lastStateText: null, pollTimer: null,
-    isDraftRequested: false, isPublishing: false, requestedDraftVersion: null, seenDraftVersion: null,
+    isDraftRequested: false, isLessonsRequested: false, isPublishing: false, requestedDraftVersion: null, seenDraftVersion: null,
     openComposeKey: null, viewMode: readViewMode(),
   };
 
@@ -823,6 +826,10 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
     const draftButton = findById("request-draft");
     draftButton.disabled = !session.isAlive || pending > 0 || session.isDraftRequested || Boolean(session.state.published);
     draftButton.title = pending ? "Send your comments first" : "";
+    const lessonsButton = findById("request-lessons");
+    lessonsButton.disabled = !session.isAlive || pending > 0 || session.isLessonsRequested;
+    lessonsButton.title = pending ? "Send your comments first" : "Claude proposes lessons from your decisions in the chat";
+    lessonsButton.textContent = session.isLessonsRequested ? "Requested: see the chat" : "Propose lessons";
     const publishButton = findById("publish-review");
     const publishBlocker = findPublishBlocker();
     publishButton.hidden = Boolean(session.state.published);
@@ -930,6 +937,21 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
       showView("draft");
       render();
     }).catch(reportFailure);
+  });
+  findById("request-lessons").addEventListener("click", function () {
+    session.isLessonsRequested = true;
+    updateHeader();
+    const allowNextRequest = function () {
+      session.isLessonsRequested = false;
+      updateHeader();
+    };
+    postJson("/messages", { kind: "lessons_request", text: LESSONS_REQUEST_TEXT }).then(function () {
+      // Claude answers in the chat, so no page state tells when the lessons are ready.
+      window.setTimeout(allowNextRequest, LESSONS_NOTICE_MILLISECONDS);
+    }).catch(function (error) {
+      allowNextRequest();
+      reportFailure(error);
+    });
   });
   findById("publish-review").addEventListener("click", function () {
     session.isPublishing = true;

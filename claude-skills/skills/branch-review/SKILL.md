@@ -11,10 +11,10 @@ description: |
   the user can discuss the findings with Claude, drop false positives, and ask
   for ones Claude missed. Claude writes the pull request review as a draft, and
   the user's own click in the page creates it on GitHub as a pending review,
-  which the user reads and submits there. Afterwards, Claude proposes lessons
-  from the findings the user dropped, disputed, or asked for: rules for
-  CLAUDE.md, the review skill, or a linter, and regression tests. Claude
-  applies only the ones the user chooses.
+  which the user reads and submits there. When the user clicks "Propose
+  lessons", Claude proposes lessons from the findings the user dropped,
+  disputed, or asked for: rules for CLAUDE.md, the review skill, or a linter,
+  and regression tests. Claude applies only the ones the user chooses.
   The review can also be scoped to a narrower commit range: the last N commits, one
   commit, or an explicit range.
   Use this skill whenever the user wants a code review, says things like "review",
@@ -514,9 +514,10 @@ diff and talks to you about it. On the page the user can:
 - reply to a finding, or click "Drop" to reject it,
 - click a line number of the diff to comment on that line,
 - comment on the whole review, for example to ask for something you missed,
-- click "Send comments" to send the comments to you together, and
+- click "Send comments" to send the comments to you together,
 - pick the language of the draft, and click "Ask Claude for the review draft"
-  once the findings look right.
+  once the findings look right, and
+- click "Propose lessons" to turn their decisions into lessons (Step 7).
 
 Keep the session in a `review-session` directory of the scratchpad, next to
 `review.json`, never in the repository. Take `<base>` and `<head>` from the
@@ -569,7 +570,8 @@ with the loop.
 | --- | --- | --- |
 | `comment` | A comment from a round the user sent | Answer it, as below |
 | `draft_request` | The user wants the pull request review | Write the draft (Step 6) |
-| `published` | The user created the pending review; `text` is its URL | Tell the user to submit it on GitHub, stop the loop, and go to Step 7 |
+| `published` | The user created the pending review; `text` is its URL | Tell the user to submit it on GitHub, and keep listening: they may still click "Propose lessons" |
+| `lessons_request` | The user clicked "Propose lessons" | Answer the comments of the same batch first, then propose the lessons (Step 7), and keep listening |
 
 A comment carries `finding`, the id of the finding it is about, and that
 finding's `path` and `line`. A comment on a diff line carries only `path` and
@@ -698,19 +700,22 @@ Each finding the user dropped, disputed, or asked for shows where the review,
 or the code's written rules, fell short. Turn those decisions into lasting
 changes, so the next review and the next change start from them.
 
-Start this step after a `published` message, once you have told the user to
-submit the review. Skip it when the page closed without a pending review, and
-in a delegated reviewer. List the decisions:
+Start this step only when a `lessons_request` arrives. The user can click
+"Propose lessons" at any point of the session, with or without a pull request.
+Never start it in a delegated reviewer. List the decisions:
 
 ```bash
 uv run --project ${CLAUDE_SKILL_DIR} ${CLAUDE_SKILL_DIR}/scripts/review_server.py decisions <scratchpad>/review-session
 ```
 
-When the list is empty, stop without a word. Otherwise read each decision
-with its `exchanges`, and ask what it teaches. Propose a lesson only where the
-same mistake could happen again. A finding dropped because the author will
-fix it in a follow-up pull request teaches nothing. Pick the target by what
-the decision shows:
+When the list is empty, or no decision teaches anything, tell the user so in
+one sentence. When the user clicks again, propose only the lessons you have not
+proposed yet.
+
+Read each decision with its `exchanges`, and ask what it teaches. Propose a
+lesson only where the same mistake could happen again. A finding dropped
+because the author will fix it in a follow-up pull request teaches nothing.
+Pick the target by what the decision shows:
 
 | The decision shows | Target |
 | --- | --- |
