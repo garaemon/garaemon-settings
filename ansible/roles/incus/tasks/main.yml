@@ -53,33 +53,3 @@
         groups: incus-admin
         append: true
       become: true
-
-    # The default ufw policy drops DHCP, DNS, and forwarded traffic on the
-    # Incus bridge, so instances get no IPv4 address or network access.
-    # https://linuxcontainers.org/incus/docs/main/howto/network_bridge_firewalld/
-    - name: Install ufw
-      apt:
-        name: ufw
-        state: present
-      become: true
-
-    - name: Allow incoming traffic on the Incus bridge
-      community.general.ufw:
-        rule: allow
-        direction: in
-        interface: "{{ incus_bridge_interface }}"
-      become: true
-
-    - name: Allow routed traffic entering the Incus bridge
-      community.general.ufw:
-        rule: allow
-        route: true
-        interface_in: "{{ incus_bridge_interface }}"
-      become: true
-
-    - name: Allow routed traffic leaving the Incus bridge
-      community.general.ufw:
-        rule: allow
-        route: true
-        interface_out: "{{ incus_bridge_interface }}"
-      become: true
