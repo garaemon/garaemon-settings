@@ -245,6 +245,25 @@
 
   :hook (vterm-mode . my-setup-terminal-appearance))
 
+;; A trial alongside vterm, whose keys and helpers stay untouched.  The first
+;; `C-c G' offers to download the native module.
+(use-package ghostel
+  :ensure t
+  :bind (("C-c G" . ghostel)
+         :map ghostel-semi-char-mode-map
+         ("C-h" . my-ghostel-send-backspace)
+         ("C-c [" . ghostel-copy-mode)) ; like tmux
+  :custom
+  ;; The vterm list above minus C-k, which goes straight to the shell here.
+  ;; C-y and M-y are absent because ghostel binds its own yank commands.
+  (ghostel-keymap-exceptions '("C-c" "C-x" "C-u" "C-g" "C-l" "M-x" "M-o" "C-v" "M-v"))
+  :config
+  (defun my-ghostel-send-backspace ()
+    "Send a backspace to the terminal."
+    (interactive)
+    (ghostel-send-key "backspace"))
+  :hook (ghostel-mode . my-setup-terminal-appearance))
+
 (use-package multi-vterm :ensure t
   :after (vterm))
 
