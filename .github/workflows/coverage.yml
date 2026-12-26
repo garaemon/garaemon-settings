@@ -1,0 +1,68 @@
+# Measures the Python test coverage and posts it as a sticky comment, which every
+# later push to the pull request updates in place.
+name: Coverage
+
+on:
+  # No branch filter, so that stacked pull requests get a report too.
+  pull_request:
+    paths:
+      - '**/*.py'
+      - 'dotfiles/dot_local/bin/**'
+      - '.github/workflows/coverage.yml'
+      - 'pyproject.toml'
+      - 'uv.lock'
+
+# Cancel the run of the older push, which could otherwise finish later and
+# overwrite the newer comment.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  coverage:
+    name: Python coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      # The token of a pull request from a fork cannot write comments.
+      CAN_COMMENT: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # diff-cover needs the merge base with the base branch.
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v7
+      # The dotfiles tests need the same tools as in dotfiles-test.yml.
+      - name: Install zsh
+        run: sudo apt-get update && sudo apt-get install -y zsh
+      - name: Install chezmoi
+        working-directory: dotfiles
+        run: |
+          bash -c 'source ./install.sh && install_chezmoi'
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Measure coverage
+        env:
+          BASE_REF: origin/${{ github.base_ref }}
+        run: |
+          uv run --locked --python 3.12 scripts/coverage_report.py "${BASE_REF}" > coverage.md
+          cat coverage.md >> "${GITHUB_STEP_SUMMARY}"
+      - name: Post coverage to the pull request
+        if: env.CAN_COMMENT == 'true'
+        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88  # v3.0.5
+        with:
+          header: coverage
+          path: coverage.md
+      # Replaces the report of an earlier push, which no longer matches the code.
+      - name: Mark coverage as unavailable
+        if: failure() && env.CAN_COMMENT == 'true'
+        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88  # v3.0.5
+        with:
+          header: coverage
+          message: |
+            ## Python Test Coverage
+
+            Coverage is unavailable because a step of the coverage job failed.
+            See the [workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).

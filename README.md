@@ -182,6 +182,22 @@ which `eslint-plugin-html` extracts. Beyond the recommended rule set it enforces
 Tests stay with the component they exercise (`dotfiles-test.yml`,
 `emacs-test.yml`, `emacs-build-test.yml`, `skills-ci.yml`, `ansible.yml`).
 
+## Coverage
+
+`.github/workflows/coverage.yml` measures the coverage of the Python tests on
+each pull request that changes Python code. It posts the report as one comment
+and updates that comment on every push. The report covers the whole repository
+and the changed lines. A low coverage does not fail the check.
+
+Print the same report locally:
+
+```sh
+uv run --locked scripts/coverage_report.py origin/main
+```
+
+When you add a directory of Python tests, add it to `TEST_SUITES` in
+`scripts/coverage_report.py`.
+
 ## Scope
 
 This repository configures the **interactive desktop environment** of a host,
