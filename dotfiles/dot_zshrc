@@ -156,6 +156,10 @@ if [ -e $HOME/.zsh/ssh-functions.zsh ]; then
   source $HOME/.zsh/ssh-functions.zsh
 fi
 
+if [ -e $HOME/.zsh/ssh-browser.zsh ]; then
+  source $HOME/.zsh/ssh-browser.zsh
+fi
+
 if [ -e $HOME/.zsh/aliases.zsh ]; then
   source $HOME/.zsh/aliases.zsh
 fi

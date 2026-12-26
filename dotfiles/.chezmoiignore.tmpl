@@ -13,3 +13,10 @@ private_Library
 {{ if ne .chezmoi.hostname "ax8-max" }}
 dot_config/systemd
 {{ end }}
+# Each platform gets the shim of its own command only. Unlike the source paths
+# above, these patterns are target paths, which is what chezmoi matches.
+{{ if eq .chezmoi.os "darwin" }}
+.local/libexec/ssh-browser/shims/xdg-open
+{{ else }}
+.local/libexec/ssh-browser/shims/open
+{{ end }}

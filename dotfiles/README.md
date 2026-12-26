@@ -175,6 +175,61 @@ The script skips the install in two cases:
 - chezmoi applies outside the login home, as the `install.sh` end-to-end test
   does.
 
+### Opening URLs from an SSH session (`ssh-browser`)
+
+`ssh-browser` opens a URL from an SSH host (the devbox) in the browser of the
+local machine. Both machines can run macOS or Linux, and both need these
+dotfiles and Python 3.10 or later. The URL travels through the SSH connection
+that is already open, so no daemon and no `sshd_config` change is necessary.
+
+To enable it for a host, add this block to `~/.ssh/config` on the local
+machine. chezmoi does not manage that file:
+
+```sshconfig
+Host devbox
+  ControlMaster auto
+  ControlPath ~/.ssh/cm-%C
+  PermitLocalCommand yes
+  LocalCommand ~/.local/bin/ssh-browser start --control-path ~/.ssh/cm-%C --host %n
+```
+
+Then connect with `ssh devbox` and open a URL there with `$BROWSER`,
+`xdg-open` (Linux), or `open` (macOS).
+
+The dotfiles install these parts:
+
+- `~/.local/libexec/ssh-browser/ssh_browser.py`: the program. The path
+  `~/.local/bin/ssh-browser` links to it.
+- `~/.local/libexec/ssh-browser/shims/`: the `open` or `xdg-open` link that
+  shadows the real command.
+- `~/.zsh/ssh-browser.zsh`: puts the shims first on `PATH` and sets `BROWSER`
+  unless another tool already set it.
+
+The shim runs the real command in these cases:
+
+- The shell does not run over SSH. Inside tmux, the most recent attach decides.
+- The argument is not a single `http` or `https` URL.
+- No local machine is connected with the configuration above.
+
+These limits apply:
+
+- `ssh-browser` does not forward ports, so a `localhost` URL opens on the local
+  machine without reaching the server on the devbox.
+- When several machines connect to the same devbox, the latest one opens the
+  URL.
+- mosh cannot carry the URL. Keep an `ssh` connection open next to it.
+
+When a URL does not open, read `~/.local/state/ssh-browser/*.log` on the local
+machine.
+
+The integration tests need Docker, or `sshd` and `tmux`. Without them, the
+tests skip:
+
+```bash
+uv run --locked pytest dotfiles/tests/test_ssh_browser.py \
+  dotfiles/tests/test_ssh_browser_integration.py
+```
+
 ### Slack digest timers (systemd --user, ax8-max only)
 
 `dot_config/systemd/user/` holds the `systemd --user` timers that post the
