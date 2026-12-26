@@ -73,7 +73,7 @@ command runs without a permission prompt.
 | `render_review.py` | Checking `review.json` and rendering it into `REVIEW.md` and `REVIEW.html` (Step 4) |
 | `render_review_loop.py` | Rendering the `review.json` of every branch-review-loop iteration into one `REVIEW.md` and `REVIEW.html`; run by that skill, not by this one |
 | `render_walkthrough.py` | Rendering the `walkthrough.json` of the pr-walkthrough skill into `WALKTHROUGH.html`; run by that skill, not by this one |
-| `review_server.py` | Serving the review session, relaying the user's comments, and checking the review draft, and listing the user's decisions (Steps 5-7) |
+| `review_server.py` | Serving the review session, relaying the user's comments, checking the review draft, and listing the user's decisions (Steps 5-7) |
 | `review_decisions.py` | Comparing the session's first and final `review.json` with the conversation, for `review_server.py decisions`; not run directly |
 | `serve_walkthrough.py` | Serving `WALKTHROUGH.html` and relaying the reader's questions and review comments; run by the pr-walkthrough skill, not by this one |
 | `walkthrough_schema.py`, `walkthrough_diagram.py`, `json_fields.py` | Checking `walkthrough.json` and drawing its flowchart for `render_walkthrough.py`; not run directly |
