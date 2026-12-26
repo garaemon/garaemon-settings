@@ -178,9 +178,14 @@ The script skips the install in two cases:
 ### Opening URLs from an SSH session (`ssh-browser`)
 
 `ssh-browser` opens a URL from an SSH host (the devbox) in the browser of the
-local machine. Both machines can run macOS or Linux, and both need these
-dotfiles and Python 3.10 or later. The URL travels through the SSH connection
-that is already open, so no daemon and no `sshd_config` change is necessary.
+local machine. Both machines need these dotfiles and Python 3.10 or later. The
+URL travels through the SSH connection that is already open, so no daemon and
+no `sshd_config` change is necessary.
+
+These combinations are supported:
+
+- From macOS to macOS or Linux.
+- From Linux to Linux.
 
 To enable it for a host, add this block to `~/.ssh/config` on the local
 machine. chezmoi does not manage that file:
