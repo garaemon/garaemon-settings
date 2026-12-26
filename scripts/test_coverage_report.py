@@ -41,9 +41,14 @@ SAMPLE_SUMMARY = CoverageSummary(
 )
 # lint.yml runs these tests without the dev dependency group.
 HAS_DIFF_COVER = importlib.util.find_spec("diff_cover") is not None
+SAMPLE_DIFF_COVER_OVERVIEW = (
+    "# Diff Coverage\n## Diff: main\n\n- a.py (50%): Missing lines 3\n\n"
+    "## Summary\n\n- **Coverage**: 50%\n"
+)
 SAMPLE_DIFF_COVER_MARKDOWN = (
-    "# Diff Coverage\n- a.py (50%): Missing lines 3\n\n"
-    "## Summary\n\n- **Coverage**: 50%\n\n## a.py\n\nsnippet\n"
+    SAMPLE_DIFF_COVER_OVERVIEW
+    + "\n\n## a.py\n\nsnippet a\n\n\n---\n\n"
+    + "\n\n## b.py\n\nsnippet b\n\n\n---\n\n"
 )
 SAMPLE_SUITE = TestSuite(directory="scripts", arguments=("-m", "unittest"))
 # Git hooks set variables such as GIT_DIR, which would point git at the real
@@ -114,18 +119,23 @@ class RenderTest(unittest.TestCase):
             ["### Diff Coverage", "text"],
         )
 
-    def test_should_keep_snippets_within_limit(self) -> None:
+    def test_should_fold_snippets_of_each_file(self) -> None:
         self.assertEqual(
-            coverage_report.limit_snippets(SAMPLE_DIFF_COVER_MARKDOWN, 1000),
-            SAMPLE_DIFF_COVER_MARKDOWN,
+            coverage_report.fold_snippets(SAMPLE_DIFF_COVER_MARKDOWN, 1000),
+            SAMPLE_DIFF_COVER_OVERVIEW
+            + "\n<details>\n<summary>a.py</summary>\n\nsnippet a\n\n</details>\n"
+            + "\n<details>\n<summary>b.py</summary>\n\nsnippet b\n\n</details>\n",
         )
 
-    def test_should_drop_snippets_but_keep_summary_over_limit(self) -> None:
+    def test_should_drop_snippets_but_keep_overview_over_limit(self) -> None:
         self.assertEqual(
-            coverage_report.limit_snippets(SAMPLE_DIFF_COVER_MARKDOWN, 10),
-            "# Diff Coverage\n- a.py (50%): Missing lines 3\n\n"
-            "## Summary\n\n- **Coverage**: 50%\n",
+            coverage_report.fold_snippets(SAMPLE_DIFF_COVER_MARKDOWN, 10),
+            SAMPLE_DIFF_COVER_OVERVIEW,
         )
+
+    def test_should_keep_report_without_snippets(self) -> None:
+        markdown = "# Diff Coverage\n## Diff: main\n\nNo lines.\n"
+        self.assertEqual(coverage_report.fold_snippets(markdown, 1000), markdown)
 
 
 class TestSuitesTest(unittest.TestCase):

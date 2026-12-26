@@ -172,8 +172,8 @@ def build_report(request: ReportRequest, work_directory: Path) -> list[str]:
             return [*heading, *file_table]
         case ChangedLines(base_ref):
             markdown = measure_changed_lines(lcov_file, base_ref, REPO_ROOT)
-            limited_markdown = limit_snippets(markdown, MAX_CHANGED_LINES_LENGTH)
-            return [*heading, *demote_headings(limited_markdown), "", *file_table]
+            folded_markdown = fold_snippets(markdown, MAX_CHANGED_LINES_LENGTH)
+            return [*heading, *demote_headings(folded_markdown), "", *file_table]
 
 
 def list_source_files(repository: Path) -> list[str]:
@@ -315,17 +315,28 @@ def render_file_table(files: Sequence[CoverageTotal]) -> list[str]:
     ]
 
 
-def limit_snippets(markdown: str, max_length: int) -> str:
-    """Drop the source snippets of diff-cover when markdown exceeds max_length.
+def fold_snippets(markdown: str, max_length: int) -> str:
+    """Fold the source snippets of diff-cover into one collapsible per file.
 
-    The snippets follow the summary, one heading per file. The list of missing
-    line numbers comes before the summary and stays.
+    The list of missing line numbers and the summary stay visible. The snippets
+    are dropped when markdown exceeds max_length.
     """
-    if len(markdown) <= max_length:
-        return markdown
     file_list, summary_heading, rest = markdown.partition("## Summary\n")
-    summary = rest.split("\n## ", maxsplit=1)[0]
-    return file_list + summary_heading + summary
+    # A heading with the path starts the snippets of each file. Every source
+    # line carries a line number, so no source line looks like a heading.
+    summary, *file_sections = rest.split("\n## ")
+    overview = (file_list + summary_heading + summary).rstrip("\n") + "\n"
+    if not file_sections or len(markdown) > max_length:
+        return overview
+    folded_sections = [fold_file_section(section) for section in file_sections]
+    return "\n".join([overview, *folded_sections])
+
+
+def fold_file_section(section: str) -> str:
+    """Turn the path line and the snippets that follow into a collapsible."""
+    path, _, snippets = section.partition("\n")
+    body = snippets.strip().removesuffix("---").rstrip()
+    return f"<details>\n<summary>{path}</summary>\n\n{body}\n\n</details>\n"
 
 
 def demote_headings(markdown: str) -> list[str]:
