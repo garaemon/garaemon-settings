@@ -49,8 +49,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
-      - name: Install zsh
-        run: sudo apt-get update && sudo apt-get install -y zsh
+      # The ssh-browser integration tests need sshd and tmux.
+      - name: Install zsh, sshd, and tmux
+        run: sudo apt-get update && sudo apt-get install -y zsh openssh-server tmux
       # test_modify_claude_settings.py renders the settings.json template
       # with chezmoi and skips without it.
       - name: Install chezmoi
@@ -59,4 +60,27 @@ jobs:
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
       # pyproject.toml and uv.lock at the repository root pin pytest.
       - name: Run tests
+        env:
+          # Fail instead of skipping when a remote host cannot start.
+          SSH_BROWSER_REQUIRED_REMOTES: loopback docker
         run: uv run --locked pytest tests/ -v
+
+  ssh-browser-macos:
+    name: ssh-browser on macOS
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.dotfiles == 'true'
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: dotfiles
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Install tmux
+        run: brew install tmux
+      - name: Run tests
+        env:
+          SSH_BROWSER_REQUIRED_REMOTES: loopback
+        run: >-
+          uv run --locked pytest -v
+          tests/test_ssh_browser.py tests/test_ssh_browser_integration.py
