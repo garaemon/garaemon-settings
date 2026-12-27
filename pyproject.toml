@@ -9,6 +9,8 @@ dependencies = []
 
 [dependency-groups]
 dev = [
+    "coverage==7.18.0",
+    "diff-cover==12.0.0",
     "pyright==1.1.414",
     "pytest==9.2.0",
     "ruff==0.17.7",
@@ -19,3 +21,23 @@ dev = [
 # The repository holds no importable package, so uv installs the dev group
 # only and never builds the project itself.
 package = false
+
+# scripts/coverage_report.py passes this file to coverage.py.
+[tool.coverage.run]
+# Also measure the scripts that the tests start as child processes.
+patch = ["subprocess"]
+parallel = true
+# Keep the leading "*/": coverage.py resolves any other relative pattern against
+# the directory of the test suite, not against the repository root.
+omit = [
+    "*/templates/*",
+    "*/tests/*",
+    "*/test_*.py",
+    "*/walkthrough_test_fixtures.py",
+    # percol evaluates this rc file, so no test can import it.
+    "*/percol_rc.py",
+]
+
+[tool.coverage.report]
+# List the files that no test runs, even in a directory without __init__.py.
+include_namespace_packages = true
