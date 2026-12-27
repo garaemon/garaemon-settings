@@ -5,7 +5,8 @@ The same script runs on both machines:
 
 - On the local machine, LocalCommand of ssh runs `start`, which leaves `serve`
   in the background. `serve` connects a Unix socket on the remote host to itself
-  through the shared SSH connection, and opens every URL that arrives.
+  through the shared SSH connection, and opens every URL that arrives. It also
+  forwards the port of a localhost URL while a remote server listens on it.
 - On the remote host, the `open` and `xdg-open` symlinks to this script send the
   URL to that socket. They run the real command whenever the URL cannot be sent.
 
@@ -20,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -30,7 +32,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, parse_qs, urlsplit
 
 
 REMOTE_SOCKET = ".ssh/ssh-browser.sock"
@@ -43,6 +45,26 @@ MASTER_READY_TIMEOUT_SECONDS = 10.0
 # xdg-open can stay in the foreground until the browser exits.
 OPENER_GRACE_SECONDS = 1.0
 HOME_MARKER = "SSH_BROWSER_HOME="
+PORT_MARKER = "SSH_BROWSER_PORT="
+PORT_PROBE_TIMEOUT_SECONDS = 0.5
+# A dev server is briefly away while it restarts.
+MISSED_CHECKS_BEFORE_CLOSE = 3
+SERVER_START_TIMEOUT_SECONDS = 60.0
+
+# Prints PORT_MARKER and a decimal or 0x-prefixed port for each TCP listener.
+# Connecting to the port instead would use up a server that answers only one
+# request, such as the callback server of an OAuth login.
+LIST_PORTS_COMMAND = f"""
+if [ -r /proc/net/tcp ]; then
+  cat /proc/net/tcp /proc/net/tcp6 2>/dev/null |
+    awk '$4 == "0A" {{ split($2, address, ":"); print "{PORT_MARKER}0x" address[2] }}'
+else
+  listing=$(/usr/sbin/lsof -nP -iTCP -sTCP:LISTEN -Fn)
+  # lsof exits with 1 when nothing listens.
+  [ $? -le 1 ] || exit 1
+  printf "%s\\n" "$listing" | sed -n "s/^n.*:/{PORT_MARKER}/p"
+fi
+"""
 
 
 class InvalidUrlError(ValueError):
@@ -51,6 +73,10 @@ class InvalidUrlError(ValueError):
 
 class InvalidRequestError(ValueError):
     """The message on the socket is not a request to open a web URL."""
+
+
+class PortBusyError(RuntimeError):
+    """Something on the local machine already listens on the port."""
 
 
 class SshError(RuntimeError):
@@ -85,6 +111,30 @@ class Unreachable:
 
 
 @dataclass(frozen=True)
+class WaitingForServer:
+    """No check has seen a remote server on the forwarded port yet."""
+
+    # A time.monotonic() value.
+    since: float
+
+
+@dataclass(frozen=True)
+class ServerSeen:
+    """A remote server listened on the forwarded port."""
+
+    # Consecutive checks without a server. A successful check resets the count.
+    missed_checks: int
+
+
+@dataclass(frozen=True)
+class Finished:
+    """The forwarded port is no longer needed."""
+
+
+ForwardState = WaitingForServer | ServerSeen
+
+
+@dataclass(frozen=True)
 class ServeOptions:
     """Options that `start` hands over to `serve`."""
 
@@ -102,11 +152,63 @@ def parse_web_url(text: str) -> WebUrl:
     try:
         parts = urlsplit(text)
         host = parts.hostname
+        # Reading the port raises ValueError when it is out of range.
+        _ = parts.port
     except ValueError as error:
         raise InvalidUrlError(str(error)) from error
     if parts.scheme not in ("http", "https") or not host:
         raise InvalidUrlError("only http and https URLs are supported")
     return WebUrl(text=text)
+
+
+def is_localhost(parts: SplitResult) -> bool:
+    return parts.scheme in ("http", "https") and parts.hostname in ("localhost", "127.0.0.1")
+
+
+def find_redirect_port(parts: SplitResult) -> int | None:
+    """Return the localhost port that an OAuth login redirects to, if any."""
+    for redirect_uri in parse_qs(parts.query).get("redirect_uri", []):
+        try:
+            redirect = urlsplit(redirect_uri)
+            # Some tools redirect to a bare http://localhost that no server
+            # answers, and ask the user to copy the code from the address bar.
+            if is_localhost(redirect) and redirect.port:
+                return redirect.port
+        except ValueError:
+            continue
+    return None
+
+
+def find_remote_ports(url: WebUrl) -> tuple[int, ...]:
+    """Return the ports of the remote host that the browser needs for URL."""
+    parts = urlsplit(url.text)
+    default_port = 443 if parts.scheme == "https" else 80
+    own_port = (parts.port or default_port) if is_localhost(parts) else None
+    candidates = [own_port, find_redirect_port(parts)]
+    return tuple(dict.fromkeys(port for port in candidates if port is not None))
+
+
+def parse_listening_ports(output: str) -> frozenset[int]:
+    """Return the ports in the output of LIST_PORTS_COMMAND."""
+    # The shell of the remote host can print its own text around the list.
+    return frozenset(
+        int(value, 0) for value in re.findall(rf"^{PORT_MARKER}(0x[0-9A-F]+|\d+)\s*$", output, re.M)
+    )
+
+
+def advance_forward(
+    state: ForwardState, is_listening: bool, now: float
+) -> ForwardState | Finished:
+    """Return the state of a forwarded port after one check."""
+    if is_listening:
+        return ServerSeen(missed_checks=0)
+    match state:
+        case WaitingForServer(since=since):
+            return Finished() if now - since >= SERVER_START_TIMEOUT_SECONDS else state
+        case ServerSeen(missed_checks=missed_checks):
+            if missed_checks + 1 >= MISSED_CHECKS_BEFORE_CLOSE:
+                return Finished()
+            return ServerSeen(missed_checks=missed_checks + 1)
 
 
 def encode_open_request(url: WebUrl) -> bytes:
@@ -335,6 +437,74 @@ class SharedConnection:
             raise SshError(f"cannot find the home directory of the remote host: {output!r}")
         self._run_ssh(["-O", "forward", "-R", f"{homes[-1]}/{REMOTE_SOCKET}:{local_socket}"])
 
+    def forward_port(self, port: int) -> None:
+        """Connect PORT on the local machine to the same port on the remote host."""
+        self._run_ssh(["-O", "forward", "-L", f"127.0.0.1:{port}:localhost:{port}"])
+
+    def cancel_port(self, port: int) -> None:
+        self._run_ssh(["-O", "cancel", "-L", f"127.0.0.1:{port}:localhost:{port}"])
+
+    def list_listening_ports(self) -> frozenset[int]:
+        """Return the TCP ports that servers on the remote host listen on."""
+        return parse_listening_ports(
+            self._run_ssh(["-T"], [f"sh -c {shlex.quote(LIST_PORTS_COMMAND)}"])
+        )
+
+
+def is_local_port_busy(port: int) -> bool:
+    # ssh binds only 127.0.0.1, so it does not notice a server on ::1. The
+    # browser would then reach that server instead of the remote host.
+    for address in ("127.0.0.1", "::1"):
+        try:
+            with socket.create_connection((address, port), PORT_PROBE_TIMEOUT_SECONDS):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+class PortForwarder:
+    """Forwards ports to the remote host, and closes them after use."""
+
+    def __init__(self, connection: SharedConnection) -> None:
+        self._connection = connection
+        self._states: dict[int, ForwardState] = {}
+
+    def ensure_forwarded(self, port: int) -> None:
+        """Forward PORT unless this object already does.
+
+        Raises PortBusyError or SshError.
+        """
+        if port not in self._states:
+            if is_local_port_busy(port):
+                raise PortBusyError("already in use on the local machine")
+            self._connection.forward_port(port)
+        self._states[port] = WaitingForServer(since=time.monotonic())
+
+    def close_unused_ports(self) -> None:
+        """Check every forwarded port once. Call this at a regular interval."""
+        if not self._states:
+            return
+        try:
+            listening_ports = self._connection.list_listening_ports()
+        except SshError as error:
+            # An unknown result must not count as a missing server.
+            print(f"cannot check the forwarded ports: {error}", flush=True)
+            return
+        for port, state in list(self._states.items()):
+            next_state = advance_forward(state, port in listening_ports, time.monotonic())
+            if isinstance(next_state, Finished):
+                self._close(port)
+            else:
+                self._states[port] = next_state
+
+    def _close(self, port: int) -> None:
+        del self._states[port]
+        try:
+            self._connection.cancel_port(port)
+        except SshError as error:
+            print(f"cannot close port {port}: {error}", flush=True)
+
 
 def open_in_browser(url: WebUrl, opener: str) -> Response:
     """Start the browser, and report a failure within OPENER_GRACE_SECONDS."""
@@ -361,12 +531,22 @@ def open_in_browser(url: WebUrl, opener: str) -> Response:
     return Opened() if exit_code == 0 else Rejected(reason=f"{command} exited with {exit_code}")
 
 
-def handle_client(connection: socket.socket, opener: str) -> None:
+def open_on_local(url: WebUrl, forwarder: PortForwarder, opener: str) -> Response:
+    """Forward the ports that URL needs, then start the browser."""
+    for port in find_remote_ports(url):
+        try:
+            forwarder.ensure_forwarded(port)
+        except (PortBusyError, SshError) as error:
+            return Rejected(reason=f"cannot forward port {port}: {error}")
+    return open_in_browser(url, opener)
+
+
+def handle_client(connection: socket.socket, forwarder: PortForwarder, opener: str) -> None:
     """Answer one request. A broken client never raises."""
     try:
         try:
             url = parse_open_request(read_line(connection, CLIENT_TIMEOUT_SECONDS))
-            response = open_in_browser(url, opener)
+            response = open_on_local(url, forwarder, opener)
         except InvalidRequestError as error:
             response = Rejected(reason=str(error))
         connection.settimeout(CLIENT_TIMEOUT_SECONDS)
@@ -388,6 +568,7 @@ def serve(options: ServeOptions) -> int:
     """Open URLs from the remote host until the SSH connection ends."""
     connection = SharedConnection(options.control_path, options.host)
     master_pid = connection.wait_for_master_pid()
+    forwarder = PortForwarder(connection)
     socket_path = get_state_prefix(options.control_path).with_suffix(f".{os.getpid()}.sock")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
         try:
@@ -403,10 +584,11 @@ def serve(options: ServeOptions) -> int:
                 except TimeoutError:
                     if not is_same_master(connection, master_pid):
                         return 0
+                    forwarder.close_unused_ports()
                     next_check_at = time.monotonic() + options.poll_interval_seconds
                     continue
                 with client:
-                    handle_client(client, options.opener)
+                    handle_client(client, forwarder, options.opener)
         finally:
             socket_path.unlink(missing_ok=True)
 
@@ -464,7 +646,7 @@ def build_argument_parser() -> argparse.ArgumentParser:
             "--poll-interval",
             type=float,
             default=5.0,
-            help="seconds between checks of the SSH connection (default: %(default)s)",
+            help="seconds between checks of the connection and the ports (default: %(default)s)",
         )
     open_parser = subparsers.add_parser("open", help="open a URL on the local machine")
     open_parser.add_argument("arguments", nargs=argparse.REMAINDER)

@@ -207,6 +207,16 @@ Host myserver
 Then connect with `ssh myserver` and open a URL there with `$BROWSER`,
 `xdg-open` (Linux), or `open` (macOS).
 
+`ssh-browser` also forwards a port when the browser needs a server on the
+remote host:
+
+- It forwards the port of a `localhost` or `127.0.0.1` URL, and the port of a
+  `redirect_uri` that points there, as OAuth logins use.
+- The local port has the same number. When something on the local machine
+  already uses that port, the command fails and no browser opens.
+- The port closes about 15 seconds after the server on the remote host stops,
+  or after 60 seconds when no server starts. Open the URL again to reopen it.
+
 The dotfiles install these parts:
 
 - `~/.local/libexec/ssh-browser/ssh_browser.py`: the program. The path
@@ -224,8 +234,10 @@ The shim runs the real command in these cases:
 
 These limits apply:
 
-- `ssh-browser` does not forward ports, so a `localhost` URL opens on the local
-  machine without reaching the server on the remote host.
+- A port that another tool forwards, such as a `LocalForward` line, VS Code, or
+  OrbStack for its own machines, counts as in use.
+- On a macOS remote host, `ssh-browser` cannot see the servers of other users,
+  so it closes their ports after 60 seconds.
 - When several local machines connect to the same remote host, the latest one
   opens the URL.
 - mosh cannot carry the URL. Keep an `ssh` connection open next to it.

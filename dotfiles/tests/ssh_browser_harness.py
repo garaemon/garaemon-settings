@@ -231,6 +231,17 @@ class LocalMachine:
         """Run COMMAND on the remote host with a terminal, and leave it running."""
         return self._start("-tt", "remote", command)
 
+    def start_forward(self, port: int) -> subprocess.Popen[bytes]:
+        """Occupy PORT with a second, independent SSH connection."""
+        return self._start(
+            "-S", "none", "-o", "PermitLocalCommand=no", "-N", "-L", f"127.0.0.1:{port}:localhost:9", "remote"
+        )
+
+    def start_on_remote(self, command: str) -> int:
+        """Run COMMAND in the background of the remote host. Return its process ID."""
+        completed = self.run_on_remote(f"{command} >/dev/null 2>&1 </dev/null & echo $!")
+        return int(completed.stdout)
+
     def read_opened_urls(self) -> list[str]:
         return self.browser_log.read_text().splitlines() if self.browser_log.exists() else []
 
