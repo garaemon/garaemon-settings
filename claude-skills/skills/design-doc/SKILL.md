@@ -42,9 +42,9 @@ The reader cannot judge a solution before knowing the problem.
 - State where every step happens. Tag each step with its actor, or give each
   actor its own column.
   - BAD: `Opening localhost:3000 fails.`
-  - GOOD: `The browser on the laptop opens localhost:3000. That address means
-    the laptop itself, but the server runs on the devbox, so the connection
-    fails.`
+  - GOOD: `The browser on the local machine opens localhost:3000. That address
+    means the local machine itself, but the server runs on the remote host, so
+    the connection fails.`
 - Mark the exact step that fails, then name the root cause.
 
 ## Requirements
