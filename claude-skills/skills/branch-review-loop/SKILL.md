@@ -55,13 +55,19 @@ branch-review skill still checks it when the subagent writes it.
    uv run --project ${CLAUDE_SKILL_DIR}/../branch-review ${CLAUDE_SKILL_DIR}/../branch-review/scripts/gather_review_context.py
    ```
 
-5. Ask which model reviews the first iteration, with AskUserQuestion. Offer
-   the options listed under Step 0 of the branch-review skill
-   (`../branch-review/SKILL.md`, next to this file) with the descriptions
-   given there, and mark the recommended one by the rule given there, so the
-   two skills never quote different prices or recommendations. When
-   AskUserQuestion is unavailable or the run is non-interactive, skip the
-   question and use `sonnet`.
+5. Ask which model reviews the first iteration, with AskUserQuestion, quoting
+   the `size` block ("N files, +X / -Y"). Offer these options, with these
+   descriptions:
+   - **Sonnet**: everyday reviews; the default and the lowest price.
+   - **Opus**: diffs where Sonnet missed findings before; costs more than
+     Sonnet.
+   - **Fable**: large diffs, or diffs that touch concurrency, security
+     boundaries, or shell execution; the highest price.
+
+   Mark Sonnet as recommended, except when additions exceed 200 or the
+   changed files include authentication, input boundaries, or shell execution,
+   where Fable is the recommendation. When AskUserQuestion is unavailable
+   or the run is non-interactive, skip the question and use `sonnet`.
 
 ### Loop
 
@@ -124,6 +130,12 @@ For each finding in this iteration's `review.json`:
 2. Apply the fix (edit code, add comments, add tests, rename, etc.).
 3. Add the finding to the "previously fixed items" list.
 
+Do not edit the pull request description for a Category 10 (PR Description)
+finding: the description lives on GitHub, and this loop never pushes. Keep the
+corrected wording the finding proposes, add the finding to the "previously
+fixed items" list so the next review does not raise it again, and list it at
+Completion as a change for the user to make.
+
 After all fixes:
 
 1. Run the project's checks (lint, typecheck, tests) to verify nothing is broken.
@@ -149,6 +161,7 @@ When the loop ends (either no findings or max iterations reached):
 2. Report the final result to the user:
    - Total number of iterations performed, and which model reviewed each one
    - Summary of all fixes applied across all iterations
+   - The pull request description corrections left for the user, if any
    - Whether the loop ended because the review was clean or because max iterations
      were reached
    - Where `REVIEW.html` is

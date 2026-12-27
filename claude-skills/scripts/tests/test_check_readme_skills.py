@@ -16,6 +16,8 @@ SCRIPT_PATH = Path(__file__).resolve().parent.parent / "check-readme-skills.py"
 def load_checker():
     """Import the checker, whose filename is not a Python identifier."""
     spec = importlib.util.spec_from_file_location("check_readme_skills", SCRIPT_PATH)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {SCRIPT_PATH}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -28,7 +30,8 @@ class FindUnlinkedSkillsTest(unittest.TestCase):
         self.checker = load_checker()
         self.skills_root = tempfile.TemporaryDirectory()
         self.addCleanup(self.skills_root.cleanup)
-        self.checker.SKILLS_ROOT = Path(self.skills_root.name)
+        # ModuleType declares no SKILLS_ROOT, so a plain assignment fails the type check.
+        setattr(self.checker, "SKILLS_ROOT", Path(self.skills_root.name))
 
     def add_skill(self, name: str, with_skill_md: bool = True) -> None:
         """Create a skill directory, optionally without its SKILL.md."""
@@ -81,7 +84,8 @@ class CountSkillsTest(unittest.TestCase):
         self.checker = load_checker()
         self.skills_root = tempfile.TemporaryDirectory()
         self.addCleanup(self.skills_root.cleanup)
-        self.checker.SKILLS_ROOT = Path(self.skills_root.name)
+        # ModuleType declares no SKILLS_ROOT, so a plain assignment fails the type check.
+        setattr(self.checker, "SKILLS_ROOT", Path(self.skills_root.name))
 
     def test_counts_only_directories_holding_a_skill_file(self) -> None:
         (self.checker.SKILLS_ROOT / "alpha").mkdir()

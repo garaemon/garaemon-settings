@@ -238,6 +238,12 @@ face height changes; `text-scale+' and friends below do that."
 (use-package ef-themes :ensure t
   :if (display-graphic-p)
   :config
+  ;; Each value is a height relative to the body text.  Bold applies to every
+  ;; level so that a heading stands out from the property drawer below it.
+  (setq ef-themes-headings
+        '((1 . (bold 1.3))
+          (2 . (bold 1.15))
+          (t . (bold))))
   (load-theme 'ef-elea-dark t))
 
 (use-package diff-hl :ensure t
@@ -300,6 +306,11 @@ Delegate to ORIGINAL-FUNCTION in local buffers."
   (prog-mode . hl-line-mode)
   (text-mode . hl-line-mode)
   )
+
+(use-package my-tty-faces
+  :ensure nil
+  :after (hl-line paren)
+  :config (my-tty-faces-apply))
 
 (use-package emoji
   :ensure nil
@@ -387,6 +398,9 @@ it from being deleted by `delete-other-windows` (C-x 1)."
      vundo-step-forward
      ))
   :config
+  ;; Pulse tty lines in the Spacedust blue.  Pulsar paints every tty pulse in
+  ;; `pulsar-tty-color', and its default red buries the text after C-l.
+  (setq pulsar-tty-color "#0f548b")
   ;; Pulsar runs `pulsar-resolve-function-aliases' every time
   ;; `pulsar-mode' is enabled in a new buffer, and each invocation walks
   ;; the entire obarray twice via `mapatoms'. With many agenda files

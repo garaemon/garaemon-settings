@@ -40,9 +40,8 @@ from collections.abc import Sequence
 from typing import Any
 
 from commands import (
-    detect_head_reference,
     detect_repository,
-    query_open_pull_request,
+    find_open_pull_request_on,
     read_open_pull_request,
     read_paginated_api,
 )
@@ -121,10 +120,7 @@ def resolve_pull_request_target(
         return repository, number_override
 
     if repository_override is not None:
-        head = detect_head_reference()
-        pull_request = (
-            query_open_pull_request(repository_override, *head) if head else None
-        )
+        pull_request = find_open_pull_request_on(repository_override)
         if pull_request is None:
             raise RuntimeError(
                 f"no open pull request for the current branch on {repository_override}; "

@@ -238,7 +238,9 @@ ${sections}
 
   function matchesFilters(element) {
     const path = (element.getAttribute("data-path") || "").toLowerCase();
-    if (pathQuery !== "" && path.indexOf(pathQuery) === -1) { return false; }
+    if (pathQuery !== "" && path.indexOf(pathQuery) === -1) {
+      return false;
+    }
     return Object.keys(selectedValues).every(function (key) {
       return selectedValues[key] === "" ||
         element.getAttribute("data-" + key) === selectedValues[key];
@@ -261,7 +263,9 @@ ${sections}
     });
     const visibleRowCount = document.querySelectorAll("tr[data-category]:not([hidden])").length;
     const filterEmptyState = document.querySelector(".filter-empty-state");
-    if (filterEmptyState) { filterEmptyState.hidden = visibleRowCount !== 0; }
+    if (filterEmptyState) {
+      filterEmptyState.hidden = visibleRowCount !== 0;
+    }
   }
 
   document.querySelectorAll(".chip").forEach(function (chip) {
@@ -322,7 +326,9 @@ ${sections}
       }, function () {
         button.textContent = "Copy failed";
       });
-      window.setTimeout(function () { button.textContent = "Copy"; }, 1500);
+      window.setTimeout(function () {
+        button.textContent = "Copy";
+      }, 1500);
     });
     wrapper.appendChild(button);
   });
@@ -343,7 +349,9 @@ ${sections}
   // to a card showing nothing but its own heading.
   function openTargetedFinding() {
     const target = document.getElementById(window.location.hash.slice(1));
-    if (target && target.tagName === "DETAILS") { target.open = true; }
+    if (target && target.tagName === "DETAILS") {
+      target.open = true;
+    }
   }
   window.addEventListener("hashchange", openTargetedFinding);
   openTargetedFinding();
@@ -355,8 +363,16 @@ ${sections}
   }
   const expandAll = document.getElementById("expand-all");
   const collapseAll = document.getElementById("collapse-all");
-  if (expandAll) { expandAll.addEventListener("click", function () { setAllOpen(true); }); }
-  if (collapseAll) { collapseAll.addEventListener("click", function () { setAllOpen(false); }); }
+  if (expandAll) {
+    expandAll.addEventListener("click", function () {
+      setAllOpen(true);
+    });
+  }
+  if (collapseAll) {
+    collapseAll.addEventListener("click", function () {
+      setAllOpen(false);
+    });
+  }
 })();
 </script>
 </body>

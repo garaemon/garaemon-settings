@@ -4,10 +4,11 @@ Monorepo for garaemon's environment setup.
 
 ## INSTALL
 
-Run one command on a fresh machine. The command needs only `bash` and `curl`:
+Run one command on a fresh machine from bash or zsh. The command needs only
+`bash` and `curl`:
 
 ```sh
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/garaemon/garaemon-settings/main/bootstrap.sh)"
+bash <(curl -fsSL https://raw.githubusercontent.com/garaemon/garaemon-settings/main/bootstrap.sh)
 ```
 
 You do not need ghq, chezmoi, or Ansible beforehand. `bootstrap.sh` runs these
@@ -28,11 +29,10 @@ steps, and each step skips work that is already done:
    `ansible/main.yml`. The playbook prompts for the sudo password unless sudo
    works without one.
 
-Pass arguments after a placeholder `$0` such as `bootstrap`:
+Pass arguments after the process substitution:
 
 ```sh
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/garaemon/garaemon-settings/main/bootstrap.sh)" \
-  bootstrap --playbook minimal
+bash <(curl -fsSL https://raw.githubusercontent.com/garaemon/garaemon-settings/main/bootstrap.sh) --playbook minimal
 ```
 
 The script accepts these options:
@@ -41,12 +41,26 @@ The script accepts these options:
   default is `main`. `orbstack` is `minimal` without the font,
   spell-checker, and Claude Code roles, for virtual machines such as OrbStack
   machines.
+- `--branch NAME`: checks out branch `NAME` of this repository and runs its
+  code. When the checkout already exists, the script fetches the branch,
+  switches to it, and fast-forwards it. The switch fails on uncommitted changes
+  or a diverged local branch, so it never discards local work.
 - `--skip-dotfiles`: skips step 3.
 - `--skip-ansible`: skips step 4.
 - `--no-sudo`: never uses sudo, even when it is installed.
 - `--build-emacs`: builds Emacs from source into `~/.local` after the other
   steps. The build needs no root and runs on Linux only. See
   [Building Emacs](emacs.d/README.md#building-emacs).
+
+To try a branch before you merge it, fetch `bootstrap.sh` from the same branch
+and pass `--branch`. The first URL runs the branch's own copy of the script,
+and `--branch` makes that script use the branch's playbooks and dotfiles:
+
+```sh
+BRANCH=my-feature
+bash <(curl -fsSL "https://raw.githubusercontent.com/garaemon/garaemon-settings/${BRANCH}/bootstrap.sh") \
+  --branch "${BRANCH}"
+```
 
 The script also runs without root, for example in a container that has no
 `sudo` command, or with `--no-sudo`. In that case it runs these steps only:
@@ -67,16 +81,16 @@ To bootstrap a host without sudo, copy and paste this command. It skips the
 Ansible step and builds Emacs into `~/.local`:
 
 ```sh
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/garaemon/garaemon-settings/main/bootstrap.sh)" \
-  bootstrap --no-sudo --build-emacs
+bash <(curl -fsSL https://raw.githubusercontent.com/garaemon/garaemon-settings/main/bootstrap.sh) --no-sudo --build-emacs
 ```
 
 Drop `--build-emacs` if the host already has Emacs. The command needs `git` and
 `curl` on the host. Afterward, open a new shell so that `~/.local/bin` is on
 `PATH`.
 
-Use `bash -c "$(curl ...)"`, not `curl ... | bash`. A pipe replaces stdin, so
-the sudo and Ansible password prompts cannot read the keyboard.
+Use `bash <(curl ...)`, not `curl ... | bash`. A pipe replaces stdin, so the
+sudo and Ansible password prompts cannot read the keyboard. From fish or another
+shell without process substitution, run `bash` first.
 
 On macOS, install the Xcode Command Line Tools (`xcode-select --install`) and
 [Homebrew](https://brew.sh) first. The script stops with a message when either
@@ -127,7 +141,7 @@ wherever it lives in the monorepo. `.github/workflows/lint.yml` starts one job
 per language, and every job calls the same script:
 
 ```sh
-scripts/lint.sh
+scripts/lint.py
 ```
 
 A linter also holds a coding agent to the conventions in `CLAUDE.md`. An agent
@@ -136,13 +150,25 @@ encoding a rule as a lint rule whenever the linter can express it.
 
 Pass targets to narrow the run: `shell`, `markdown`, `javascript`, `yaml`,
 `python`, `ansible`, `whitespace`. Rule configuration lives at the repository
-root (`.markdownlint.yaml`, `eslint.config.mjs`, `.yamllint.yaml`, `ruff.toml`),
+root (`.markdownlint.yaml`, `eslint.config.mjs`, `.yamllint.yaml`, `ruff.toml`,
+`pyrightconfig.json`),
 except where one dialect needs its own: `dotfiles/.shellcheckrc` covers the zsh
 startup files, and `ansible/.ansible-lint` covers the playbooks.
 
-Every target but `javascript` fetches its linter on demand. ESLint instead reads
-its plugins from this repository's `node_modules`, so install them once before
-the first run:
+The script runs through [uv](https://docs.astral.sh/uv/), which supplies
+Python 3.11 or later. The linters arrive in three ways:
+
+- `uv run` installs ruff, pyright, and yamllint from the dev dependency
+  group of the root `pyproject.toml`, at the versions that `uv.lock` pins.
+  The `python` target runs ruff, then the pyright type check.
+- `uvx` fetches the pinned version of ansible-lint, which needs Python 3.14
+  and therefore stays out of `uv.lock`.
+- `npx` fetches the pinned version of markdownlint-cli2, so the `markdown`
+  target needs Node.js.
+- ShellCheck must already be on the `PATH`.
+
+ESLint instead reads its plugins from this repository's `node_modules`, so
+install them once before the first run of the `javascript` target:
 
 ```sh
 npm ci
@@ -155,6 +181,30 @@ which `eslint-plugin-html` extracts. Beyond the recommended rule set it enforces
 
 Tests stay with the component they exercise (`dotfiles-test.yml`,
 `emacs-test.yml`, `emacs-build-test.yml`, `skills-ci.yml`, `ansible.yml`).
+
+## Coverage
+
+`.github/workflows/coverage.yml` measures the coverage of the Python and ERT
+tests on each pull request that changes Python or Emacs Lisp code. It posts the
+report as one comment and updates that comment on every push. The report covers
+the whole repository and the changed lines. A low coverage does not fail the
+check.
+
+The Emacs Lisp total counts only the files under `lisp/` and `benchmarks/` that
+a test loads. The report lists the other files, such as `init-*.el`, by name.
+
+Print the same report locally. The first command installs its Emacs packages
+into `emacs.d/.cache/`, apart from your own:
+
+```sh
+(cd emacs.d && emacs -Q --batch -l scripts/ert-coverage.el -f ert-coverage-run .cache/ert.lcov)
+uv run --locked scripts/coverage_report.py origin/main --emacs-lisp-lcov emacs.d/.cache/ert.lcov
+```
+
+Leave out `--emacs-lisp-lcov` to report the Python coverage only.
+
+When you add a directory of Python tests, add it to `TEST_SUITES` in
+`scripts/coverage_report.py`.
 
 ## Scope
 
@@ -207,6 +257,5 @@ Runs `main.yml` plus host-specific roles for the ax8-max machine (e.g. the
 MicroArray MAFP fingerprint reader, see `ansible/roles/fingerprint_mafp`).
 
 ```sh
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/garaemon/garaemon-settings/main/bootstrap.sh)" \
-  bootstrap --playbook ax8-max
+bash <(curl -fsSL https://raw.githubusercontent.com/garaemon/garaemon-settings/main/bootstrap.sh) --playbook ax8-max
 ```

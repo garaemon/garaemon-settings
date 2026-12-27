@@ -364,13 +364,23 @@ if ENV-SH indicates a remote path. Relies on the helper function
   (set-face-foreground bm-face "black")
   )
 
+;; The keys live under C-c w because winner-mode owns C-c <left> and
+;; C-c <right>.  After the first swap, repeat-mode keeps swapping on bare
+;; arrows or b/f/p/n.
 (use-package buffer-move :ensure t
-  :bind
-  ("\C-c <down>" . buf-move-down)
-  ("\C-c <up>" . buf-move-up)
-  ("\C-c <right>" . buf-move-right)
-  ("\C-c <left>" . buf-move-left)
-  )
+  :bind (("C-c w <left>" . buf-move-left)
+         ("C-c w <right>" . buf-move-right)
+         ("C-c w <up>" . buf-move-up)
+         ("C-c w <down>" . buf-move-down)
+         :repeat-map my-buf-move-repeat-map
+         ("<left>" . buf-move-left)
+         ("<right>" . buf-move-right)
+         ("<up>" . buf-move-up)
+         ("<down>" . buf-move-down)
+         ("b" . buf-move-left)
+         ("f" . buf-move-right)
+         ("p" . buf-move-up)
+         ("n" . buf-move-down)))
 
 (use-package recentf-ext :ensure t)
 
@@ -464,12 +474,24 @@ if ENV-SH indicates a remote path. Relies on the helper function
   :bind (:map dired-mode-map
               ("M-s" . consult-grep)
               ("O" . my-dired-open-externally)
+              ("." . my-dired-actions-dispatch)
               ("F" . magit-pull)
               ("b" . magit-branch))
   :hook (dired-mode . auto-revert-mode)
   :config
   (require 'my-dired-open)
-  )
+  (require 'my-dired-actions)
+  (my-dired-actions-add 'file "Open externally" #'my-dired-open-files)
+  (my-dired-actions-add
+   '("mp4" "mov" "mkv" "webm") "Change speed (ffmpeg)"
+   (concat "ffmpeg -nostdin -i %i -vf setpts=PTS/%{Speed:2}"
+           " -af atempo=%{Speed:2} %d/%b-%{Speed:2}x.%e"))
+  (my-dired-actions-add
+   '("mp4" "mov" "mkv" "webm") "Extract audio as m4a (ffmpeg)"
+   "ffmpeg -nostdin -i %i -vn -c:a aac %d/%b.m4a")
+  (my-dired-actions-add
+   '("mp4" "mov" "mkv" "webm") "Convert to GIF (ffmpeg)"
+   "ffmpeg -nostdin -i %i -vf fps=10,scale=640:-1 %d/%b.gif"))
 
 (use-package wdired
   :config

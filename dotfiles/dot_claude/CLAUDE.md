@@ -25,6 +25,21 @@ Exceptions:
 - Libraries require inheritance.
 - You need inheritance of types.
 
+### Type-Driven Development
+
+Design the types first, and let the type checker keep the program sound. Treat a type error as a design signal, not an obstacle to silence.
+
+- Define the data types and function signatures before you write the function bodies.
+- Define a named type for every record. Do not bundle related values in a tuple, a pair, or a loosely typed map, such as a multi-value return or `dict[str, Any]`.
+- Give every field a name and a precise type.
+- Make illegal states unrepresentable. Model each state as its own type, and combine them with a sum type (tagged union, `enum` with payload, sealed class) instead of a record with optional fields that are valid only in some states.
+- Wrap a primitive in a domain type when mixing it up is a bug, such as a user ID versus an order ID, or meters versus seconds.
+- Parse, do not validate. Convert untyped input, such as JSON, command-line arguments, or environment variables, into a typed value at the boundary where it enters the program. Pass only the typed value inward.
+- Avoid escape hatches, such as `Any`, `interface{}`, `unknown` casts, `as`, `void*`, and unchecked casts. Narrow the type instead.
+- Match a sum type exhaustively, so that the compiler reports every branch you forget when you add a variant.
+
+A tuple is still fine for a homogeneous sequence, or for an API that requires one.
+
 ### Formatting
 
 Do not add trailing spaces.
@@ -36,6 +51,18 @@ When creating a new shell script (`*.sh` or `*.bash`), read `~/.claude/rules/she
 ## Python
 
 When creating or editing Python code (`*.py`), read `~/.claude/rules/python.md` first and follow it.
+
+## TypeScript
+
+When creating or editing TypeScript code (`*.ts`, `*.tsx`, `*.mts`, `*.cts`), read `~/.claude/rules/typescript.md` first and follow it.
+
+## C++
+
+When creating or editing C++ code (`*.cpp`, `*.cc`, `*.cxx`, `*.hpp`, `*.hh`, `*.hxx`, and C++ `*.h` headers), read `~/.claude/rules/cpp.md` first and follow it.
+
+## Go
+
+When creating or editing Go code (`*.go`), read `~/.claude/rules/go.md` first and follow it.
 
 ## Comments
 
@@ -132,6 +159,13 @@ Follow Google's [Technical Writing](https://developers.google.com/tech-writing) 
 - Replace a run-on paragraph of related items with a bulleted or numbered list.
 - Introduce each list with a sentence that ends in a colon, and keep items parallel.
 
+Keep every explanation short and easy to scan. This rule also covers replies in the chat:
+
+- Lead with a one-sentence summary.
+- Put parallel facts in a bulleted list, one fact per bullet.
+- Cut details the reader does not need, or link to the document that holds them.
+- When you add a fact to existing prose, add a bullet instead of extending a sentence.
+
 For the full checklist (word choice, pronouns, paragraphs, lists and tables, audience), load the `technical-writing` skill.
 
 ## Development Workflow
@@ -155,6 +189,26 @@ When the user reports an error or bug, first try to reproduce it with automated 
 ### PR
 
 Before you make a PR, always run tests including linters. Ignore test programs in linter.
+
+### PR Description Content
+
+Introduce every key type that the PR adds, such as a class, struct, enum, protocol, or module that holds state or makes decisions. Give each one a bullet with its name and its role, so that the reviewer can follow the design before reading the diff. Skip test classes and private helpers.
+
+### PR Granularity
+
+Keep one feature per PR.
+
+- Add one option per PR. For example, two new command-line options go to two separate PRs.
+- Combine features in one PR only when they are closely related or cannot be separated, such as an option that depends on another new option.
+- When a task contains several features, split it into a series of PRs instead of one large PR.
+
+### PR Description Updates
+
+Fetch the current PR description right before you update it, for example with `gh pr view <number> --json body -q .body`. Never rewrite it from your own earlier copy.
+
+- Humans and other agents may have edited the description since you last read it.
+- Uploaded images and attachments live only as links in the description. Overwriting the body with a stale copy drops those links for good.
+- Edit the fetched body in place, and keep every part you do not intend to change, including image links, checklists, and sections others added.
 
 ## Git
 
@@ -182,6 +236,7 @@ Answer in Japanese even if the user uses English. Use Japanese for the following
 
 - Todo items.
 - Implementation plans, including plan mode output.
+- Crit review comments and replies, such as `crit comment` text.
 
 ## File Content
 

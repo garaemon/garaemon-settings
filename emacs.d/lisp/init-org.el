@@ -178,26 +178,16 @@ If the file is new, it will be populated with a default template."
         (insert (format "#+TITLE: %s\n" title))
         (insert "#+FILETAGS:\n"))))
 
-  ;; Fetch the Org repository when a file in it is opened, and commit and
-  ;; push it once Emacs sits idle after a save.  lisp/my-org-git-sync.el is a
-  ;; local file rather than part of this `use-package' body so that
-  ;; tests/my-org-git-sync-test.el can exercise the merge and commit decisions.
-  (require 'my-org-git-sync)
-  (add-hook 'find-file-hook #'my-org-git-sync-fetch-on-find-file)
-  (add-hook 'after-save-hook #'my-org-git-sync-schedule-auto-commit)
-
-  ;; Use proportional font for the headings in org-mode.
+  ;; Keep the headings in the default monospace font so that Japanese text
+  ;; aligns with the body.  Inheriting `modus-themes-heading-N' keeps the
+  ;; color, weight, and height that `ef-themes-headings' gives each level.
   (let ((default-font (face-attribute 'default :family)))
-    (custom-set-faces `(org-level-1 ((t (:family ,default-font :inherit default)))))
-    (custom-set-faces `(org-level-2 ((t (:family ,default-font :inherit default)))))
-    (custom-set-faces `(org-level-3 ((t (:family ,default-font :inherit default)))))
-    (custom-set-faces `(org-level-4 ((t (:family ,default-font :inherit default)))))
-    (custom-set-faces `(org-level-5 ((t (:family ,default-font :inherit default)))))
-    (custom-set-faces `(org-level-6 ((t (:family ,default-font :inherit default)))))
-    (custom-set-faces `(org-level-7 ((t (:family ,default-font :inherit default)))))
-    (custom-set-faces `(org-level-8 ((t (:family ,default-font :inherit default)))))
-    (custom-set-faces `(org-document-title ((t (:family ,default-font :height 1.0 :weight bold :inherit default)))))
-    )
+    (dolist (level (number-sequence 1 8))
+      (custom-set-faces
+       `(,(intern (format "org-level-%d" level))
+         ((t (:family ,default-font
+              :inherit ,(intern (format "modus-themes-heading-%d" level))))))))
+    (custom-set-faces `(org-document-title ((t (:family ,default-font :height 1.0 :weight bold :inherit default))))))
 
   :bind (("C-c c" . org-capture)
          ("C-M-c" . org/note-right-now)
@@ -529,12 +519,12 @@ Skip when the cached SVG is already newer than FILE."
               :override #'my-org-excalidraw-to-svg-thumbnail)
 
   ;; Auto-refresh thumbnails when Emacs regains focus, on the assumption that the
-  ;; `.excalidraw' source was just edited in the Chrome PWA. Combined with the
-  ;; mtime guard above this only pays the brute-CLI cost for files that actually
-  ;; changed. Limited to visible org buffers that contain at least one
-  ;; `excalidraw:' link so we don't cause flicker for unrelated org buffers.
-  (defun my-org-excalidraw-redisplay-on-focus ()
-    "Redisplay inline images in visible org buffers referencing excalidraw."
+  ;; drawing was just edited in the Excalidraw PWA or the draw.io app. Combined
+  ;; with the mtime guard above this only pays the brute-CLI cost for files that
+  ;; actually changed. Limited to visible org buffers that link at least one
+  ;; drawing so we don't cause flicker for unrelated org buffers.
+  (defun my-org-drawing-redisplay-on-focus ()
+    "Redisplay inline images in visible org buffers that link a drawing."
     (when (frame-focus-state)
       (dolist (window (window-list nil 'no-mini))
         (with-current-buffer (window-buffer window)
@@ -542,17 +532,38 @@ Skip when the cached SVG is already newer than FILE."
                      org-link-preview-overlays
                      (save-excursion
                        (goto-char (point-min))
-                       (re-search-forward "\\[\\[excalidraw:" nil t)))
+                       (re-search-forward
+                        "\\[\\[excalidraw:\\|\\.drawio\\.svg\\]" nil t)))
             (org-link-preview-refresh))))))
 
   (add-function :after after-focus-change-function
-                #'my-org-excalidraw-redisplay-on-focus)
+                #'my-org-drawing-redisplay-on-focus)
 
   ;; `C-c n e' names the drawing after the Org file, such as
   ;; 2026-10-25-1.excalidraw for a daily note, instead of prompting for a path.
   (require 'my-org-excalidraw-name)
   (keymap-set org-mode-map "C-c n e" #'my-org-excalidraw-name-create-drawing)
   )
+
+;; draw.io drawings use the .drawio.svg format, an SVG that embeds the
+;; diagram, so Org shows them as plain inline images without an export step.
+;; Editing needs the draw.io desktop app: `drawio' on Linux, draw.io.app on
+;; macOS. The focus hook in the org-excalidraw block refreshes the images.
+(use-package my-org-drawio
+  :ensure nil
+  :after org
+  :demand t
+  :custom
+  (my-org-drawio-directory (concat org-directory "drawio/"))
+  :config
+  ;; Following a file: link to a drawing opens draw.io instead of an Emacs
+  ;; image buffer.
+  (add-to-list 'org-file-apps
+               '("\\.drawio\\.svg\\'" . my-org-drawio-open-file-app))
+  ;; Hand drawings to `create-image' as data without the "Text is not SVG"
+  ;; warning that draw.io appends for HTML labels and librsvg displays.
+  (advice-add 'create-image :filter-args #'my-org-drawio-image-args)
+  (keymap-set org-mode-map "C-c n D" #'my-org-drawio-create-drawing))
 
 (use-package my-org-github-link
   :ensure nil

@@ -108,6 +108,13 @@ def find_bash_below(major):
 
 BASH4 = find_bash_at_least(4)
 BASH3 = find_bash_below(4)
+def require_bash4() -> str:
+    """Return the bash 4+ path; only tests marked requires_bash4 call this."""
+    if BASH4 is None:
+        raise AssertionError("bash 4+ is missing; mark the test requires_bash4")
+    return BASH4
+
+
 requires_bash4 = pytest.mark.skipif(
     BASH4 is None, reason="bash 4+ required for associative arrays"
 )
@@ -125,7 +132,7 @@ def source_and_run(snippet, env=None):
         test_env.update(env)
     full = f'source "{INSTALL_SH}"\n{snippet}'
     return subprocess.run(
-        [BASH4, "-c", full],
+        [require_bash4(), "-c", full],
         env=test_env,
         capture_output=True,
         text=True,
@@ -433,7 +440,7 @@ class TestInstallShEndToEnd:
             }
         )
         result = subprocess.run(
-            [BASH4, str(INSTALL_SH)],
+            [require_bash4(), str(INSTALL_SH)],
             env=env,
             capture_output=True,
             text=True,

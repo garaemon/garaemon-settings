@@ -18,11 +18,13 @@ SCRIPT_PATH = (
 )
 _loader = importlib.machinery.SourceFileLoader("claude_worklog", str(SCRIPT_PATH))
 _spec = importlib.util.spec_from_loader("claude_worklog", _loader)
+if _spec is None:
+    raise ImportError(f"cannot load {SCRIPT_PATH}")
 worklog = importlib.util.module_from_spec(_spec)
 # dataclasses resolves the postponed annotations of the hook through
 # sys.modules, so the module must be registered before it runs.
 sys.modules["claude_worklog"] = worklog
-_spec.loader.exec_module(worklog)
+_loader.exec_module(worklog)
 
 UTC = timezone.utc
 TARGET_DAY = date(2026, 10, 31)

@@ -33,6 +33,8 @@
       when: ansible_facts.os_family == "Debian" and ansible_facts.architecture == "x86_64"
     - role: onepassword
       when: ansible_facts.os_family == "Debian" and ansible_facts.architecture == "x86_64"
+    - role: claude_desktop
+      when: ansible_facts.os_family == "Debian"
     - typescript_language_server
     - ghostty_install
   vars:

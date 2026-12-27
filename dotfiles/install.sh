@@ -36,17 +36,17 @@ fi
 #   2. Update CHEZMOI_VERSION below.
 #   3. Update each entry in CHEZMOI_CHECKSUMS with the matching sha256
 #      from the official chezmoi_<version>_checksums.txt for that release.
-readonly CHEZMOI_VERSION="2.73.2"
+readonly CHEZMOI_VERSION="2.75.0"
 
 # Pinned sha256 checksums of the chezmoi release tarballs, keyed by
 # os_arch. Embedded here rather than fetched alongside the binary so that
 # a compromised release artifact (or a network MITM that swaps both files)
 # cannot match itself. Requires bash 4+ for associative arrays.
 declare -rA CHEZMOI_CHECKSUMS=(
-    [darwin_amd64]="c6c3e2a8eb3126c33cef454ad354e580d91290b92003c7bf21608d1e73832fc6"  # pragma: allowlist secret
-    [darwin_arm64]="b41f5a51700a7dc0b7c2ae02652d42824ee112d3d97cb2f3c725d53e8d9f6b32"  # pragma: allowlist secret
-    [linux_amd64]="4d7bd8072f15373d5f5c801209bac218527452c8e54f9ae46ba6c5bd4a6eca41"  # pragma: allowlist secret
-    [linux_arm64]="db92b343a32cade0b1d4ff5e30da54c5156f7a580349281e583a5402c57c7bcf"  # pragma: allowlist secret
+    [darwin_amd64]="a18794438c8ab013783aeaab29fe88469829afbb87ac8ce83afd4bd53cfa37f1"  # pragma: allowlist secret
+    [darwin_arm64]="685845cb4018e9c99c6ab3aa8d14bef095f2d3eef74daf18bf88001bd69de013"  # pragma: allowlist secret
+    [linux_amd64]="b98d9f3b398399417924a8f999b36a3bad6f970d0758897f7299abf437e18f84"  # pragma: allowlist secret
+    [linux_arm64]="e591b245c90a553ca7c5cdf124db4f91fecce93a7e1d8ebdb7bc9cca07143133"  # pragma: allowlist secret
 )
 
 # Pinned mise release, used only when tool installation is requested via
@@ -63,13 +63,13 @@ declare -rA CHEZMOI_CHECKSUMS=(
 #   3. Update each entry in MISE_CHECKSUMS with the matching sha256 from the
 #      release's SHASUMS256.txt. Note the platform keys use mise's naming
 #      (linux-x64, macos-arm64, ...), not chezmoi's.
-readonly MISE_VERSION="2026.10.14"
+readonly MISE_VERSION="2026.12.7"
 
 declare -rA MISE_CHECKSUMS=(
-    [linux-x64]="5bc573bc91c2571ee371f5d570cf6f8d51af3ef343b124a6609b9fec7f0d47f2"  # pragma: allowlist secret
-    [linux-arm64]="ff76e1d99fc27bcb2b3b38d1afd0798a785088aad93cc4206f2227195d2063cd"  # pragma: allowlist secret
-    [macos-x64]="09b1d408a41cbe9ffa4bc5a0774b681c2a833919bff6138e85cd8f5e86617b07"  # pragma: allowlist secret
-    [macos-arm64]="eb68c824e16af90f61e70e0d785179f335b1b95466606a5e0d8b9da504bb7bb2"  # pragma: allowlist secret
+    [linux-x64]="a2d323c21b4e5386fe556aef130f2268620ad0a2fc4c7aff664e4275868a749f"  # pragma: allowlist secret
+    [linux-arm64]="98442d0a565fbd25a8e1393e9a830c8f118215210713065668109bada9e507a4"  # pragma: allowlist secret
+    [macos-x64]="1adccb65a30d4c785b14ac3038ba1dc1d1ede718e7942a2e396d6829429350f1"  # pragma: allowlist secret
+    [macos-arm64]="7cbd0558282ef21460144b5e0f12a4b2fdcf2bc86b958dd81f7f2a21e6db6a8c"  # pragma: allowlist secret
 )
 
 # Minimal set of tools installed by --tools (or --tools=minimal): the

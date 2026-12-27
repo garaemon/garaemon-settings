@@ -1,5 +1,5 @@
 """Check that the chezmoi modify template for ~/.claude/settings.json enables
-the i-have-adhd plugin without clobbering the rest of the file.
+the default plugins without clobbering the rest of the file.
 
 Claude Code itself writes permissions and plugin state into settings.json, so
 chezmoi must merge into the existing file instead of replacing it.
@@ -19,9 +19,13 @@ import pytest
 
 DOTFILES_DIR = Path(__file__).resolve().parent.parent
 SETTINGS_RELATIVE_PATH = Path(".claude") / "settings.json"
-PLUGIN_ID = "i-have-adhd@i-have-adhd"
-MARKETPLACE_NAME = "i-have-adhd"
-MARKETPLACE_REPO = "ayghri/i-have-adhd"
+PLUGIN_ID = "crit@crit"
+DEFAULT_PLUGIN_IDS = [PLUGIN_ID]
+DEFAULT_MARKETPLACES = {
+    "crit": "tomasz-tomczyk/crit",
+}
+RETIRED_PLUGIN_ID = "i-have-adhd@i-have-adhd"
+RETIRED_MARKETPLACE_NAME = "i-have-adhd"
 
 CHEZMOI_PATH = shutil.which("chezmoi")
 
@@ -35,6 +39,8 @@ def run_chezmoi_apply(tmp_path, existing_settings_text):
 
     Pass None to leave settings.json absent, as on a fresh machine.
     """
+    # pytestmark skips this module when chezmoi is missing.
+    assert CHEZMOI_PATH is not None
     home_dir = tmp_path / "home"
     settings_path = home_dir / SETTINGS_RELATIVE_PATH
     settings_path.parent.mkdir(parents=True, exist_ok=True)
@@ -70,10 +76,13 @@ def apply_settings_template(tmp_path):
     return apply_settings
 
 
-def test_should_enable_plugin_when_settings_are_empty(apply_settings_template):
+@pytest.mark.parametrize("plugin_id", DEFAULT_PLUGIN_IDS)
+def test_should_enable_plugin_when_settings_are_empty(
+    apply_settings_template, plugin_id
+):
     merged = apply_settings_template("")
 
-    assert merged["enabledPlugins"][PLUGIN_ID] is True
+    assert merged["enabledPlugins"][plugin_id] is True
 
 
 def test_should_enable_plugin_when_settings_file_is_missing(apply_settings_template):
@@ -88,11 +97,16 @@ def test_should_enable_plugin_when_settings_are_whitespace(apply_settings_templa
     assert merged["enabledPlugins"][PLUGIN_ID] is True
 
 
-def test_should_register_marketplace_when_settings_are_empty(apply_settings_template):
+@pytest.mark.parametrize(
+    ("marketplace_name", "marketplace_repo"), DEFAULT_MARKETPLACES.items()
+)
+def test_should_register_marketplace_when_settings_are_empty(
+    apply_settings_template, marketplace_name, marketplace_repo
+):
     merged = apply_settings_template("")
 
-    source = merged["extraKnownMarketplaces"][MARKETPLACE_NAME]["source"]
-    assert source == {"source": "github", "repo": MARKETPLACE_REPO}
+    source = merged["extraKnownMarketplaces"][marketplace_name]["source"]
+    assert source == {"source": "github", "repo": marketplace_repo}
 
 
 def test_should_keep_unrelated_keys_when_settings_exist(apply_settings_template):
@@ -111,6 +125,27 @@ def test_should_keep_other_plugins_when_settings_exist(apply_settings_template):
 
     assert merged["enabledPlugins"]["other@market"] is True
     assert merged["enabledPlugins"][PLUGIN_ID] is True
+
+
+def test_should_remove_retired_plugin_when_previously_enabled(apply_settings_template):
+    existing = json.dumps({"enabledPlugins": {RETIRED_PLUGIN_ID: True}})
+
+    merged = apply_settings_template(existing)
+
+    assert RETIRED_PLUGIN_ID not in merged["enabledPlugins"]
+
+
+def test_should_remove_retired_marketplace_when_previously_registered(
+    apply_settings_template,
+):
+    retired_source = {"source": {"source": "github", "repo": "ayghri/i-have-adhd"}}
+    existing = json.dumps(
+        {"extraKnownMarketplaces": {RETIRED_MARKETPLACE_NAME: retired_source}}
+    )
+
+    merged = apply_settings_template(existing)
+
+    assert RETIRED_MARKETPLACE_NAME not in merged["extraKnownMarketplaces"]
 
 
 def test_should_be_idempotent_when_applied_twice(apply_settings_template):

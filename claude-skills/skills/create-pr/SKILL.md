@@ -186,7 +186,7 @@ Choose the shape from the kind of change:
 | --- | --- |
 | Small or obvious | One gist sentence, plus a short bulleted list if there are two or more changes. No headings. |
 | Bug fix | The gist, then bullets for the symptom, the root cause, and the fix. |
-| Feature or refactor | The gist, a bulleted list of the behavior changes, then the non-obvious approach or trade-off. Add a diagram when components or steps interact. |
+| Feature or refactor | The gist, a bulleted list of the behavior changes, the key new types and their roles, then the non-obvious approach or trade-off. Add a diagram when components or steps interact. |
 | Breaking change | The affected API, config, or CLI surface, a before/after snippet, and numbered migration steps. |
 | Broad or generated change | Why the breadth is necessary, and a numbered review order. |
 
@@ -221,6 +221,35 @@ Make the body easy to scan. Reviewers skim, so prefer structure over prose:
 - Add headings when the body has two or more distinct topics that a reviewer
   will want to jump between. Make each heading a descriptive phrase, never a
   generic label such as "Why", "What", "Summary", "Changes", or "Test Plan".
+
+### Introduce the key new types
+
+When the PR adds classes, structs, enums, protocols, or modules that carry the
+design, introduce each one in the body. The reviewer meets these names across
+the whole diff. Without a map, the reviewer must reverse-engineer the design
+from the code.
+
+List the new types first:
+
+```bash
+git diff "$BASE"...HEAD | grep -E '^\+.*\b(class|struct|enum|interface|protocol|trait|type)\b'
+```
+
+Then describe the key ones:
+
+- Give each key type one bullet: its name in backticks, what it owns or
+  decides, and which type uses it.
+- Treat a type as key when it holds state, makes a decision, owns I/O, or
+  defines a state or error model that callers must handle.
+- Skip test classes, private helpers, and small value types used in one place.
+- Put the list under a descriptive heading, such as "New types in the
+  quicklink editor", when it has three or more entries.
+- Add a `classDiagram` or `flowchart` when the new types depend on each other
+  or on existing types.
+
+This list is not the file-by-file narration that
+[Leave these out](#leave-these-out) forbids. It explains the design, not the
+files.
 
 ### Add diagrams and other reviewer aids
 
@@ -325,4 +354,6 @@ formatting-only commits.
 - Write the PR description as a short cover note for the reviewer: gist first,
   then bullets, and a diagram whenever components or steps interact; ask the
   user if the motivation is unclear
+- Introduce every key new class, struct, enum, or module in the PR description
+  with one line on its role
 - When on the default branch, always create a new branch first

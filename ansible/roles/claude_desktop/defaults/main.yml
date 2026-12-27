@@ -1,0 +1,8 @@
+claude_desktop_key_url: https://downloads.claude.ai/claude-desktop/key.asc
+# Published in https://code.claude.com/docs/en/desktop-linux. The role refuses
+# a downloaded key with any other fingerprint.
+claude_desktop_key_fingerprint: 31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
+# The .deb installs its own copy of the key at this path, so the role and the
+# package agree on one keyring file.
+claude_desktop_keyring_path: /usr/share/keyrings/claude-desktop-archive-keyring.asc
+claude_desktop_repository_url: https://downloads.claude.ai/claude-desktop/apt/stable

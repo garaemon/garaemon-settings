@@ -37,10 +37,6 @@
     (graphviz-dot-preview))
   )
 
-(use-package sqlite3
-  :if (not (sqlite-available-p))
-  :ensure t)
-
 (use-package yasnippet :ensure t
   :config
   ;; `yas-global-mode' warns for every entry that is not a directory, and the
@@ -182,6 +178,15 @@
 
 (use-package browse-url)
 
+(defun my-setup-terminal-appearance ()
+  "Hide the editing aids and pick the icon font in a terminal buffer."
+  (display-line-numbers-mode -1)
+  (if (x-list-fonts "Monaco Nerd Font Mono")
+      (setq-local buffer-face-mode-face '(:family "Monaco Nerd Font Mono")))
+  (buffer-face-mode)
+  (display-fill-column-indicator-mode -1)
+  (setq-local show-trailing-whitespace nil))
+
 (use-package vterm
   :ensure t
   :after browse-url
@@ -215,6 +220,9 @@
   (vterm-keymap-exceptions '("C-c" "C-x" "C-u" "C-g" "C-l" "M-x" "M-o" "C-v" "M-v" "C-y" "M-y"
                              "C-k"))
   (vterm-always-compile-module t)
+  ;; Turn off the prompt suggestions of Claude Code. libvterm ignores SGR 2
+  ;; (faint), so a suggestion looks the same as typed input.
+  (vterm-environment '("CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false"))
   :config
   ;; The region-only copy commands live in lisp/my-vterm-copy.el so that
   ;; tests/my-vterm-copy-test.el can load them without pulling in the whole
@@ -235,15 +243,26 @@
     (let ((url (thing-at-point 'url)))
       (if url (browse-url url))))
 
-  :hook (vterm-mode . (lambda ()
-                        (display-line-numbers-mode -1)
-                        (if (x-list-fonts "Monaco Nerd Font Mono")
-                            (setq-local buffer-face-mode-face '(:family "Monaco Nerd Font Mono")))
-                        (buffer-face-mode)
-                        (display-fill-column-indicator-mode -1)
-                        (setq-local show-trailing-whitespace nil)
-                        ))
-  )
+  :hook (vterm-mode . my-setup-terminal-appearance))
+
+;; A trial alongside vterm, whose keys and helpers stay untouched.  The first
+;; `C-c G' offers to download the native module.
+(use-package ghostel
+  :ensure t
+  :bind (("C-c G" . ghostel)
+         :map ghostel-semi-char-mode-map
+         ("C-h" . my-ghostel-send-backspace)
+         ("C-c [" . ghostel-copy-mode)) ; like tmux
+  :custom
+  ;; The vterm list above minus C-k, which goes straight to the shell here.
+  ;; C-y and M-y are absent because ghostel binds its own yank commands.
+  (ghostel-keymap-exceptions '("C-c" "C-x" "C-u" "C-g" "C-l" "M-x" "M-o" "C-v" "M-v"))
+  :config
+  (defun my-ghostel-send-backspace ()
+    "Send a backspace to the terminal."
+    (interactive)
+    (ghostel-send-key "backspace"))
+  :hook (ghostel-mode . my-setup-terminal-appearance))
 
 (use-package multi-vterm :ensure t
   :after (vterm))

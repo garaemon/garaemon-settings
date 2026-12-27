@@ -1,0 +1,7 @@
+{
+  "pythonVersion": "3.11",
+  "executionEnvironments": [
+    { "root": "emacs.d/tests", "extraPaths": ["emacs.d/scripts"] },
+    { "root": "." }
+  ]
+}
