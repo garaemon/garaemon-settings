@@ -8,17 +8,22 @@ fails instead of skipping them.
 import os
 import shlex
 import shutil
+import socket
 import subprocess
 import time
+import urllib.request
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
 from ssh_browser_harness import (
+    POLL_INTERVAL_SECONDS,
     LocalMachine,
     build_docker_image,
     create_local_machine,
+    find_free_port,
     wait_until,
 )
 
@@ -195,3 +200,136 @@ def test_r9_should_deny_other_users_of_the_remote_host(machine: LocalMachine, re
         check=False,
     )
     assert "PermissionError" in completed.stderr
+
+
+ANSWER = "answer from the remote host"
+# Three missed checks close a port, so this is long enough to expose a wrong close.
+SEVERAL_CHECKS_SECONDS = POLL_INTERVAL_SECONDS * 6
+
+
+@pytest.fixture
+def separate_network(remote_kind: str) -> None:
+    if remote_kind != "docker":
+        pytest.skip("a port of the loopback remote host is a port of the local machine")
+
+
+def build_server_command(port: int, method: str) -> str:
+    """Return a command that answers one request or all requests on PORT."""
+    program = (
+        "import http.server as h\n"
+        "class A(h.BaseHTTPRequestHandler):\n"
+        " def do_GET(self):\n"
+        f"  self.send_response(200);self.end_headers();self.wfile.write(b'{ANSWER} '+self.path.encode())\n"
+        f"h.HTTPServer(('127.0.0.1',{port}),A).{method}()"
+    )
+    return f"python3 -c {shlex.quote(program)}"
+
+
+def start_server(machine: LocalMachine, port: int, method: str = "serve_forever") -> int:
+    process_id = machine.start_on_remote(build_server_command(port, method))
+    entry = f":{port:04X} 00000000:0000 0A"
+    wait_until(lambda: entry in machine.run_on_remote("cat /proc/net/tcp").stdout, "the server listens")
+    return process_id
+
+
+def open_url(machine: LocalMachine, url: str) -> subprocess.CompletedProcess[str]:
+    return machine.run_on_remote(f"{machine.remote.shim} {shlex.quote(url)}")
+
+
+def fetch(port: int, path: str) -> str:
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as response:
+        return response.read().decode()
+
+
+def is_port_open(port: int) -> bool:
+    with socket.socket() as probe:
+        return probe.connect_ex(("127.0.0.1", port)) == 0
+
+
+@pytest.mark.usefixtures("separate_network")
+def test_r3_should_reach_remote_server_on_same_port(machine: LocalMachine) -> None:
+    machine.connect()
+    port = find_free_port()
+    start_server(machine, port)
+    completed = open_url(machine, f"http://localhost:{port}/app")
+    assert completed.returncode == 0, completed.stderr
+    assert machine.read_opened_urls() == [f"http://localhost:{port}/app"]
+    assert fetch(port, "/app") == f"{ANSWER} /app"
+
+
+@pytest.mark.usefixtures("separate_network")
+def test_r4_should_deliver_oauth_callback_to_one_shot_server(machine: LocalMachine) -> None:
+    machine.connect()
+    port = find_free_port()
+    start_server(machine, port, "handle_request")
+    url = f"https://accounts.example.com/auth?redirect_uri=http%3A%2F%2Flocalhost%3A{port}%2Fcallback"
+    completed = open_url(machine, url)
+    assert completed.returncode == 0, completed.stderr
+    time.sleep(SEVERAL_CHECKS_SECONDS)
+    assert fetch(port, "/callback?code=1") == f"{ANSWER} /callback?code=1"
+
+
+@contextmanager
+def occupy_port(machine: LocalMachine, owner: str, port: int) -> Iterator[None]:
+    if owner == "another SSH connection":
+        machine.start_forward(port)
+        wait_until(lambda: is_port_open(port), "the other forward listens")
+        yield
+        return
+    with socket.socket(socket.AF_INET6 if owner == "::1" else socket.AF_INET) as application:
+        application.bind((owner, port))
+        application.listen()
+        yield
+
+
+@pytest.mark.parametrize("owner", ["127.0.0.1", "::1", "another SSH connection"])
+def test_r5_should_fail_without_browser_when_port_is_busy(machine: LocalMachine, owner: str) -> None:
+    machine.connect()
+    port = find_free_port()
+    with occupy_port(machine, owner, port):
+        completed = open_url(machine, f"http://localhost:{port}")
+    assert completed.returncode != 0
+    assert completed.stderr == (
+        f"ssh-browser: cannot forward port {port}: already in use on the local machine\n"
+        f"  URL: http://localhost:{port}\n"
+    )
+    assert machine.read_opened_urls() == []
+    assert machine.run_on_remote(f"cat {machine.remote.real_command_log}").stdout == ""
+
+
+@pytest.mark.usefixtures("separate_network")
+def test_r6_should_open_same_port_twice(machine: LocalMachine) -> None:
+    machine.connect()
+    port = find_free_port()
+    start_server(machine, port)
+    exit_codes = [open_url(machine, f"http://localhost:{port}").returncode for _ in range(2)]
+    assert exit_codes == [0, 0]
+    assert len(machine.read_opened_urls()) == 2
+
+
+@pytest.mark.usefixtures("separate_network")
+def test_r7_should_close_port_only_after_server_stops(machine: LocalMachine) -> None:
+    machine.connect()
+    port = find_free_port()
+    server = start_server(machine, port)
+    open_url(machine, f"http://localhost:{port}")
+    time.sleep(SEVERAL_CHECKS_SECONDS)
+    assert is_port_open(port)
+    machine.run_on_remote(f"kill {server}")
+    wait_until(lambda: not is_port_open(port), "the local port closes", timeout_seconds=5)
+    # The SSH connection and serve must survive the close.
+    assert open_url(machine, URL).returncode == 0
+
+
+@pytest.mark.usefixtures("separate_network")
+def test_r7_should_forward_again_after_close(machine: LocalMachine) -> None:
+    machine.connect()
+    port = find_free_port()
+    server = start_server(machine, port)
+    open_url(machine, f"http://localhost:{port}")
+    time.sleep(SEVERAL_CHECKS_SECONDS)
+    machine.run_on_remote(f"kill {server}")
+    wait_until(lambda: not is_port_open(port), "the local port closes", timeout_seconds=5)
+    start_server(machine, port)
+    open_url(machine, f"http://localhost:{port}")
+    assert fetch(port, "/") == f"{ANSWER} /"

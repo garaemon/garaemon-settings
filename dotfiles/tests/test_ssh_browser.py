@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -54,6 +55,7 @@ def test_r1_should_accept_web_url(url: str) -> None:
         "ssh://example.com",
         "https://",
         "http://[broken",
+        "http://localhost:99999",
         "https://example.com/a b",
         "https://example.com/\n-a",
         "/tmp/report.pdf",
@@ -92,6 +94,90 @@ def test_r1_should_round_trip_rejected_response() -> None:
 
 def test_r8_should_read_master_pid_from_check_output() -> None:
     assert ssh_browser.parse_master_pid("Master running (pid=6056)\r\n") == 6056
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("http://localhost:3000/app", (3000,)),
+        ("http://127.0.0.1:8080", (8080,)),
+        ("http://LOCALHOST", (80,)),
+        ("https://localhost", (443,)),
+        ("https://example.com:3000", ()),
+        ("https://localhost.example.com:3000", ()),
+    ],
+)
+def test_r3_should_find_port_of_localhost_url(url: str, expected: tuple[int, ...]) -> None:
+    assert ssh_browser.find_remote_ports(ssh_browser.parse_web_url(url)) == expected
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("redirect_uri=http%3A%2F%2Flocalhost%3A8085%2Fcallback", (8085,)),
+        ("a=1&redirect_uri=http://127.0.0.1:8085", (8085,)),
+        ("redirect_uri=https%3A%2F%2Fexample.com%3A8085", ()),
+        # Without a port, the user usually copies the code by hand.
+        ("redirect_uri=http%3A%2F%2Flocalhost", ()),
+        ("redirect_uri=http%3A%2F%2Flocalhost%3A99999", ()),
+        ("redirect_uri=urn%3Aietf%3Awg%3Aoauth%3A2.0%3Aoob", ()),
+        ("next=http%3A%2F%2Flocalhost%3A8085", ()),
+    ],
+)
+def test_r4_should_find_port_of_oauth_redirect(query: str, expected: tuple[int, ...]) -> None:
+    url = ssh_browser.parse_web_url(f"https://accounts.example.com/auth?{query}")
+    assert ssh_browser.find_remote_ports(url) == expected
+
+
+def test_r4_should_list_each_port_once() -> None:
+    url = ssh_browser.parse_web_url("http://localhost:3000/?redirect_uri=http://localhost:3000/cb")
+    assert ssh_browser.find_remote_ports(url) == (3000,)
+
+
+def observe(state: object, *listening: bool) -> object:
+    """Feed one check result per five seconds, starting at second 5."""
+    for index, is_listening in enumerate(listening, start=1):
+        state = ssh_browser.advance_forward(state, is_listening, now=index * 5.0)
+    return state
+
+
+def test_r7_should_finish_after_three_misses() -> None:
+    state = ssh_browser.WaitingForServer(since=0.0)
+    assert observe(state, True, False, False, False) == ssh_browser.Finished()
+
+
+def test_r7_should_survive_restart_between_checks() -> None:
+    state = ssh_browser.WaitingForServer(since=0.0)
+    assert observe(state, True, False, False, True) == ssh_browser.ServerSeen(missed_checks=0)
+
+
+def test_r7_should_wait_for_server_that_has_not_started() -> None:
+    state = ssh_browser.WaitingForServer(since=0.0)
+    assert observe(state, *[False] * 11) == state
+
+
+def test_r7_should_give_up_when_server_never_starts() -> None:
+    state = ssh_browser.WaitingForServer(since=0.0)
+    assert observe(state, *[False] * 12) == ssh_browser.Finished()
+
+
+@pytest.mark.parametrize("family", [socket.AF_INET, socket.AF_INET6])
+def test_r7_should_list_listening_port_without_connecting(family: socket.AddressFamily) -> None:
+    with socket.socket(family) as server:
+        server.bind(("127.0.0.1" if family == socket.AF_INET else "::1", 0))
+        server.listen()
+        server.setblocking(False)
+        completed = subprocess.run(
+            ["sh", "-c", ssh_browser.LIST_PORTS_COMMAND], capture_output=True, text=True, check=True
+        )
+        assert server.getsockname()[1] in ssh_browser.parse_listening_ports(completed.stdout)
+        with pytest.raises(BlockingIOError):
+            server.accept()
+
+
+def test_r7_should_ignore_unrelated_output_of_remote_shell() -> None:
+    output = "Welcome! 3000\nSSH_BROWSER_PORT=0x0BB9\nSSH_BROWSER_PORT=8080\n"
+    assert ssh_browser.parse_listening_ports(output) == {3001, 8080}
 
 
 def write_executable(path: Path, body: str) -> None:
