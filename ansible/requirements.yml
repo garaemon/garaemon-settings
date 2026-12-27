@@ -1,3 +1,12 @@
 ---
+# Install from GitHub, because an outage of galaxy.ansible.com otherwise fails
+# CI and bootstrap.sh. Even a git source asks Galaxy for unlisted dependencies,
+# so list the dependencies of every collection here too.
 collections:
-  - name: community.general
+  - name: https://github.com/ansible-collections/community.general.git
+    type: git
+    version: 14.1.0
+  # Dependency of community.general.
+  - name: https://github.com/ansible-collections/community.library_inventory_filtering.git
+    type: git
+    version: 1.1.5
