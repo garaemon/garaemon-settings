@@ -119,10 +119,11 @@ Each module is loaded via `(require 'init-*)` in `init.el`.
 
 ### Tests (tests/)
 
-ERT tests for the standalone `my-*.el` modules. Two tests also read blocks from
-`lisp/init-prog.el`:
+ERT tests for the standalone `my-*.el` modules. Three tests also read blocks
+from `lisp/init-prog.el`:
 
 - The `my-vterm-toggle` block must still bind `C-c t`.
+- The `ghostel` block must still bind `C-c G`.
 - The `vterm` block must still turn off the prompt suggestions of Claude Code.
 
 CI runs the tests on every push that touches `emacs.d/`:
