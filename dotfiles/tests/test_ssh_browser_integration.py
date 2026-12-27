@@ -1,8 +1,8 @@
 """Integration tests for ssh_browser.py over a real SSH connection.
 
-Test names carry the requirement they verify. SSH_BROWSER_REQUIRED_DEVBOXES
-names the devboxes that must run, such as "loopback docker", so that CI fails
-instead of skipping them.
+Test names carry the requirement they verify. SSH_BROWSER_REQUIRED_REMOTES
+names the remote hosts that must run, such as "loopback docker", so that CI
+fails instead of skipping them.
 """
 
 import os
@@ -29,7 +29,7 @@ TMUX = "tmux -L ssh-browser-test -f /dev/null"
 WITHOUT_SSH = "env -u SSH_CONNECTION -u SSH_CLIENT -u SSH_TTY"
 
 
-def is_devbox_available(kind: str) -> bool:
+def is_remote_available(kind: str) -> bool:
     if kind == "loopback":
         return Path("/usr/sbin/sshd").exists() and shutil.which("tmux") is not None
     if shutil.which("docker") is None:
@@ -38,26 +38,26 @@ def is_devbox_available(kind: str) -> bool:
 
 
 @pytest.fixture(scope="module", params=["loopback", "docker"])
-def devbox_kind(request: pytest.FixtureRequest) -> str:
+def remote_kind(request: pytest.FixtureRequest) -> str:
     kind = str(request.param)
-    required = os.environ.get("SSH_BROWSER_REQUIRED_DEVBOXES", "").split()
-    if kind not in required and not is_devbox_available(kind):
-        pytest.skip(f"the {kind} devbox is not available")
+    required = os.environ.get("SSH_BROWSER_REQUIRED_REMOTES", "").split()
+    if kind not in required and not is_remote_available(kind):
+        pytest.skip(f"the {kind} remote host is not available")
     if kind == "docker":
         build_docker_image()
     return kind
 
 
 @pytest.fixture
-def machine(devbox_kind: str) -> Iterator[LocalMachine]:
-    with create_local_machine(devbox_kind) as local_machine:
+def machine(remote_kind: str) -> Iterator[LocalMachine]:
+    with create_local_machine(remote_kind) as local_machine:
         yield local_machine
 
 
 def test_r1_should_open_url_within_two_seconds(machine: LocalMachine) -> None:
     machine.connect()
     started_at = time.monotonic()
-    completed = machine.run_on_devbox(f"{machine.devbox.shim} {shlex.quote(URL)}")
+    completed = machine.run_on_remote(f"{machine.remote.shim} {shlex.quote(URL)}")
     elapsed_seconds = time.monotonic() - started_at
     assert completed.returncode == 0, completed.stderr
     assert machine.read_opened_urls() == [URL]
@@ -66,7 +66,7 @@ def test_r1_should_open_url_within_two_seconds(machine: LocalMachine) -> None:
 
 def test_r1_should_find_shim_before_real_command_on_path(machine: LocalMachine) -> None:
     machine.connect()
-    machine.run_on_devbox(f"{Path(machine.devbox.shim).name} {shlex.quote(URL)}")
+    machine.run_on_remote(f"{Path(machine.remote.shim).name} {shlex.quote(URL)}")
     assert machine.read_opened_urls() == [URL]
 
 
@@ -85,51 +85,51 @@ def test_r9_should_reject_file_url_sent_to_the_socket(machine: LocalMachine) -> 
         "s.connect(os.path.expanduser('~/.ssh/ssh-browser.sock'));"
         "s.sendall(b'{\"url\": \"file:///etc/passwd\"}\\n');print(s.recv(999).decode())"
     )
-    completed = machine.run_on_devbox(f"python3 -c {shlex.quote(client)}")
+    completed = machine.run_on_remote(f"python3 -c {shlex.quote(client)}")
     assert '"rejected"' in completed.stdout
     assert machine.read_opened_urls() == []
 
 
 def test_r9_should_keep_socket_private_to_owner(machine: LocalMachine) -> None:
     machine.connect()
-    assert machine.run_on_devbox(f'ls -l "{SOCKET}"').stdout.startswith("srw-------")
+    assert machine.run_on_remote(f'ls -l "{SOCKET}"').stdout.startswith("srw-------")
 
 
 def test_r11_should_work_after_crash_and_immediate_reconnect(machine: LocalMachine) -> None:
     master = machine.connect()
     machine.crash(master)
     machine.connect()
-    completed = machine.run_on_devbox(f"{machine.devbox.shim} {shlex.quote(URL)}")
+    completed = machine.run_on_remote(f"{machine.remote.shim} {shlex.quote(URL)}")
     assert completed.returncode == 0, completed.stderr
     assert machine.read_opened_urls() == [URL]
     wait_until(lambda: len(machine.list_serve_processes()) == 1, "the old serve exits")
 
 
 class TmuxSession:
-    """A tmux session on the devbox whose only pane stays open."""
+    """A tmux session on the remote host whose only pane stays open."""
 
     def __init__(self, machine: LocalMachine) -> None:
         self._machine = machine
 
     def create(self, prefix: str = "") -> None:
-        self._machine.run_on_devbox(f"{prefix} {TMUX} new-session -d -s work /bin/sh")
+        self._machine.run_on_remote(f"{prefix} {TMUX} new-session -d -s work /bin/sh")
 
     def attach(self, prefix: str = "") -> None:
         # A tmux client of a dead connection can outlive it for a moment.
-        self._machine.run_on_devbox(f"{TMUX} detach-client -s work")
+        self._machine.run_on_remote(f"{TMUX} detach-client -s work")
         wait_until(lambda: not self._list_clients(), "old clients detach")
         self._machine.start_terminal(f"{prefix} {TMUX} attach-session -t work")
         wait_until(lambda: bool(self._list_clients()), "the client attaches")
 
     def _list_clients(self) -> str:
-        return self._machine.run_on_devbox(f"{TMUX} list-clients -t work").stdout
+        return self._machine.run_on_remote(f"{TMUX} list-clients -t work").stdout
 
     def open_url_in_pane(self) -> None:
-        command = f"{self._machine.devbox.shim} '{URL}'"
-        self._machine.run_on_devbox(f"{TMUX} send-keys -t work {shlex.quote(command)} Enter")
+        command = f"{self._machine.remote.shim} '{URL}'"
+        self._machine.run_on_remote(f"{TMUX} send-keys -t work {shlex.quote(command)} Enter")
 
     def kill(self) -> None:
-        self._machine.run_on_devbox(f"{TMUX} kill-server")
+        self._machine.run_on_remote(f"{TMUX} kill-server")
 
 
 @pytest.fixture
@@ -170,23 +170,23 @@ def test_r12_should_run_real_command_after_direct_attach(
     tmux.attach()
     tmux.attach(prefix=WITHOUT_SSH)
     tmux.open_url_in_pane()
-    log = machine.devbox.real_command_log
+    log = machine.remote.real_command_log
     wait_until(
-        lambda: machine.run_on_devbox(f"cat {log}").stdout == f"{URL}\n", "the real command runs"
+        lambda: machine.run_on_remote(f"cat {log}").stdout == f"{URL}\n", "the real command runs"
     )
     assert machine.read_opened_urls() == []
 
 
-def test_r9_should_deny_other_users_of_the_devbox(machine: LocalMachine, devbox_kind: str) -> None:
-    if devbox_kind != "docker":
+def test_r9_should_deny_other_users_of_the_remote_host(machine: LocalMachine, remote_kind: str) -> None:
+    if remote_kind != "docker":
         pytest.skip("only the container has a second user")
     machine.connect()
     container = subprocess.check_output(
-        ["docker", "ps", "-q", "--filter", f"publish={machine.devbox.port}"], text=True
+        ["docker", "ps", "-q", "--filter", f"publish={machine.remote.port}"], text=True
     ).strip()
     client = (
         "import socket;"
-        f"socket.socket(socket.AF_UNIX).connect('{machine.devbox.home}/.ssh/ssh-browser.sock')"
+        f"socket.socket(socket.AF_UNIX).connect('{machine.remote.home}/.ssh/ssh-browser.sock')"
     )
     completed = subprocess.run(
         ["docker", "exec", "-u", "stranger", container, "python3", "-c", client],

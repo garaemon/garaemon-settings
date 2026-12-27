@@ -1,6 +1,6 @@
-"""Test harness: a local machine and a devbox joined by a real SSH connection.
+"""Test harness: a local machine and a remote host joined by a real SSH connection.
 
-Two devboxes are available:
+Two remote hosts are available:
 
 - loopback: a private sshd of the current user on 127.0.0.1.
 - docker: a Linux container, which has its own network and file system.
@@ -22,7 +22,7 @@ from pathlib import Path
 
 TESTS_ROOT = Path(__file__).resolve().parent
 SCRIPT = TESTS_ROOT.parent / "dot_local/libexec/ssh-browser/executable_ssh_browser.py"
-IMAGE = "ssh-browser-devbox"
+IMAGE = "ssh-browser-remote"
 POLL_INTERVAL_SECONDS = 0.5
 
 
@@ -35,8 +35,8 @@ def wait_until(condition: Callable[[], bool], what: str, timeout_seconds: float 
 
 
 @dataclass(frozen=True)
-class Devbox:
-    """How to reach a running devbox, and where its files live."""
+class RemoteHost:
+    """How to reach a running remote host, and where its files live."""
 
     port: int
     user: str
@@ -50,8 +50,8 @@ def write_executable(path: Path, body: str) -> None:
     path.chmod(0o755)
 
 
-def prepare_devbox_files(root: Path, seen_root: str, shim_name: str) -> None:
-    """Fill ROOT, which the devbox sees as SEEN_ROOT."""
+def prepare_remote_files(root: Path, seen_root: str, shim_name: str) -> None:
+    """Fill ROOT, which the remote host sees as SEEN_ROOT."""
     for name in ("shims", "bin", "log"):
         (root / name).mkdir()
     (root / "log").chmod(0o777)
@@ -80,14 +80,14 @@ def find_free_port() -> int:
 
 
 @contextmanager
-def run_loopback_devbox(root: Path) -> Iterator[Devbox]:
+def run_loopback_remote(root: Path) -> Iterator[RemoteHost]:
     shim_name = "open" if sys.platform == "darwin" else "xdg-open"
-    prepare_devbox_files(root, str(root), shim_name)
+    prepare_remote_files(root, str(root), shim_name)
     home = root / "home"
     (home / ".ssh").mkdir(parents=True, mode=0o700)
     port = find_free_port()
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", root / "host"], check=True)
-    # HOME keeps the devbox away from the real ~/.ssh of the developer.
+    # HOME keeps the remote host away from the real ~/.ssh of the developer.
     path = f"{root}/shims:{root}/bin:{os.environ['PATH']}"
     write_sshd_config(
         root,
@@ -99,7 +99,7 @@ def run_loopback_devbox(root: Path) -> Iterator[Devbox]:
         ["/usr/sbin/sshd", "-D", "-f", root / "sshd_config", "-E", root / "sshd.log"]
     )
     try:
-        yield Devbox(
+        yield RemoteHost(
             port=port,
             user=os.environ.get("USER") or subprocess.check_output(["id", "-un"], text=True).strip(),
             home=str(home),
@@ -113,16 +113,16 @@ def run_loopback_devbox(root: Path) -> Iterator[Devbox]:
 
 def build_docker_image() -> None:
     subprocess.run(
-        ["docker", "build", "-q", "-t", IMAGE, TESTS_ROOT / "ssh_browser_devbox"],
+        ["docker", "build", "-q", "-t", IMAGE, TESTS_ROOT / "ssh_browser_remote"],
         check=True,
         stdout=subprocess.DEVNULL,
     )
 
 
 @contextmanager
-def run_docker_devbox(root: Path) -> Iterator[Devbox]:
-    seen_root = "/devbox"
-    prepare_devbox_files(root, seen_root, "xdg-open")
+def run_docker_remote(root: Path) -> Iterator[RemoteHost]:
+    seen_root = "/remote"
+    prepare_remote_files(root, seen_root, "xdg-open")
     path = f"{seen_root}/shims:{seen_root}/bin:/usr/local/bin:/usr/bin:/bin"
     write_sshd_config(root, seen_root, [], f"PATH={path}")
     root.chmod(0o755)
@@ -132,7 +132,7 @@ def run_docker_devbox(root: Path) -> Iterator[Devbox]:
     ).strip()
     try:
         published = subprocess.check_output(["docker", "port", container, "22"], text=True)
-        yield Devbox(
+        yield RemoteHost(
             port=int(published.splitlines()[0].rsplit(":", 1)[1]),
             user="dev",
             home="/home/dev",
@@ -146,8 +146,8 @@ def run_docker_devbox(root: Path) -> Iterator[Devbox]:
 class LocalMachine:
     """The machine with the browser. A fake browser records every URL."""
 
-    def __init__(self, root: Path, devbox: Devbox) -> None:
-        self.devbox = devbox
+    def __init__(self, root: Path, remote: RemoteHost) -> None:
+        self.remote = remote
         self.control_path = root / "cm"
         self.state = root / "state"
         self.browser_log = root / "browser.log"
@@ -156,14 +156,14 @@ class LocalMachine:
         browser = root / "browser"
         write_executable(browser, f'printf "%s\\n" "$1" >> {self.browser_log}')
         local_command = (
-            f"{sys.executable} {SCRIPT} start --control-path {self.control_path} --host devbox"
+            f"{sys.executable} {SCRIPT} start --control-path {self.control_path} --host remote"
             f" --opener {browser} --poll-interval {POLL_INTERVAL_SECONDS}"
         )
         options = [
-            "Host devbox",
+            "Host remote",
             "HostName 127.0.0.1",
-            f"Port {devbox.port}",
-            f"User {devbox.user}",
+            f"Port {remote.port}",
+            f"User {remote.user}",
             f"IdentityFile {root}/key",
             "IdentitiesOnly yes",
             "IdentityAgent none",
@@ -197,14 +197,14 @@ class LocalMachine:
     def connect(self) -> subprocess.Popen[bytes]:
         """Open the shared connection and wait until serve accepts URLs."""
         # sshd of a fresh container needs a moment, so probe without LocalCommand.
-        probe = self._build_ssh_command("-S", "none", "-o", "PermitLocalCommand=no", "devbox", "true")
+        probe = self._build_ssh_command("-S", "none", "-o", "PermitLocalCommand=no", "remote", "true")
         wait_until(
             lambda: subprocess.run(probe, capture_output=True, check=False).returncode == 0,
             "sshd accepts connections",
         )
         for old_log in self.state.glob("ssh-browser/*.log"):
             old_log.unlink()
-        master = self._start("-N", "devbox")
+        master = self._start("-N", "remote")
         try:
             wait_until(lambda: "ready" in self.read_serve_log(), "serve is ready")
         except TimeoutError as error:
@@ -212,15 +212,15 @@ class LocalMachine:
         return master
 
     def disconnect(self) -> None:
-        subprocess.run(self._build_ssh_command("-O", "exit", "devbox"), capture_output=True, check=True)
+        subprocess.run(self._build_ssh_command("-O", "exit", "remote"), capture_output=True, check=True)
 
     def crash(self, master: subprocess.Popen[bytes]) -> None:
         master.send_signal(signal.SIGKILL)
         master.wait()
 
-    def run_on_devbox(self, command: str) -> subprocess.CompletedProcess[str]:
+    def run_on_remote(self, command: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            self._build_ssh_command("devbox", command),
+            self._build_ssh_command("remote", command),
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -228,8 +228,8 @@ class LocalMachine:
         )
 
     def start_terminal(self, command: str) -> subprocess.Popen[bytes]:
-        """Run COMMAND on the devbox with a terminal, and leave it running."""
-        return self._start("-tt", "devbox", command)
+        """Run COMMAND on the remote host with a terminal, and leave it running."""
+        return self._start("-tt", "remote", command)
 
     def read_opened_urls(self) -> list[str]:
         return self.browser_log.read_text().splitlines() if self.browser_log.exists() else []
@@ -242,7 +242,7 @@ class LocalMachine:
         ]
 
     def close(self) -> None:
-        subprocess.run(self._build_ssh_command("-O", "exit", "devbox"), capture_output=True, check=False)
+        subprocess.run(self._build_ssh_command("-O", "exit", "remote"), capture_output=True, check=False)
         for process in self._processes:
             process.kill()
             process.wait()
@@ -250,17 +250,17 @@ class LocalMachine:
 
 
 @contextmanager
-def create_local_machine(devbox_kind: str) -> Iterator[LocalMachine]:
+def create_local_machine(remote_kind: str) -> Iterator[LocalMachine]:
     # pytest's tmp_path exceeds the 104-byte limit of a macOS socket path.
     root = Path(tempfile.mkdtemp(prefix="sb", dir="/tmp")).resolve()
-    devbox_root = root / "devbox"
-    devbox_root.mkdir()
+    remote_root = root / "remote"
+    remote_root.mkdir()
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", root / "key"], check=True)
-    shutil.copy(root / "key.pub", devbox_root / "authorized_keys")
-    run_devbox = run_docker_devbox if devbox_kind == "docker" else run_loopback_devbox
+    shutil.copy(root / "key.pub", remote_root / "authorized_keys")
+    run_remote = run_docker_remote if remote_kind == "docker" else run_loopback_remote
     try:
-        with run_devbox(devbox_root) as devbox:
-            machine = LocalMachine(root, devbox)
+        with run_remote(remote_root) as remote:
+            machine = LocalMachine(root, remote)
             try:
                 yield machine
             finally:

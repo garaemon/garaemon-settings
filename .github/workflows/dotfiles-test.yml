@@ -61,8 +61,8 @@ jobs:
       # pyproject.toml and uv.lock at the repository root pin pytest.
       - name: Run tests
         env:
-          # Fail instead of skipping when a devbox cannot start.
-          SSH_BROWSER_REQUIRED_DEVBOXES: loopback docker
+          # Fail instead of skipping when a remote host cannot start.
+          SSH_BROWSER_REQUIRED_REMOTES: loopback docker
         run: uv run --locked pytest tests/ -v
 
   ssh-browser-macos:
@@ -80,7 +80,7 @@ jobs:
         run: brew install tmux
       - name: Run tests
         env:
-          SSH_BROWSER_REQUIRED_DEVBOXES: loopback
+          SSH_BROWSER_REQUIRED_REMOTES: loopback
         run: >-
           uv run --locked pytest -v
           tests/test_ssh_browser.py tests/test_ssh_browser_integration.py

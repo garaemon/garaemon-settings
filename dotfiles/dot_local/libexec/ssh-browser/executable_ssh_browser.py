@@ -4,12 +4,13 @@
 The same script runs on both machines:
 
 - On the local machine, LocalCommand of ssh runs `start`, which leaves `serve`
-  in the background. `serve` connects a Unix socket on the devbox to itself
+  in the background. `serve` connects a Unix socket on the remote host to itself
   through the shared SSH connection, and opens every URL that arrives.
-- On the devbox, the `open` and `xdg-open` symlinks to this script send the URL
-  to that socket. They run the real command whenever the URL cannot be sent.
+- On the remote host, the `open` and `xdg-open` symlinks to this script send the
+  URL to that socket. They run the real command whenever the URL cannot be sent.
 
-Supports Python 3.10 or later, because a devbox may run an old distribution.
+Supports Python 3.10 or later, because the remote host may run an old
+distribution.
 """
 
 from __future__ import annotations
@@ -128,7 +129,7 @@ def parse_open_request(line: bytes) -> WebUrl:
 
 
 def encode_response(response: Response) -> bytes:
-    """Return the line that tells the devbox what happened to its URL."""
+    """Return the line that tells the remote host what happened to its URL."""
     match response:
         case Opened():
             message = {"status": "opened"}
@@ -176,7 +177,7 @@ def read_line(connection: socket.socket, timeout_seconds: float) -> bytes:
     return received.partition(b"\n")[0]
 
 
-# The devbox side.
+# The remote side.
 
 
 def is_ssh_session(env: Mapping[str, str]) -> bool:
@@ -252,7 +253,7 @@ def run_real_command(arguments: Sequence[str], env: Mapping[str, str]) -> int:
     os.execve(command, [command, *arguments], build_real_command_env(env))
 
 
-def open_from_devbox(arguments: Sequence[str], env: Mapping[str, str]) -> int:
+def open_from_remote(arguments: Sequence[str], env: Mapping[str, str]) -> int:
     """Send a single web URL to the local machine. Return the exit code."""
     if len(arguments) != 1 or not is_ssh_session(env):
         return run_real_command(arguments, env)
@@ -317,7 +318,7 @@ class SharedConnection:
             time.sleep(0.1)
 
     def forward_socket(self, local_socket: Path) -> None:
-        """Connect the socket on the devbox to LOCAL_SOCKET."""
+        """Connect the socket on the remote host to LOCAL_SOCKET."""
         # sshd refuses to listen on a path that exists, and it leaves the
         # socket behind when a connection ends.
         prepare = (
@@ -331,7 +332,7 @@ class SharedConnection:
             if line.startswith(HOME_MARKER)
         ]
         if not homes:
-            raise SshError(f"cannot find the home directory of the devbox: {output!r}")
+            raise SshError(f"cannot find the home directory of the remote host: {output!r}")
         self._run_ssh(["-O", "forward", "-R", f"{homes[-1]}/{REMOTE_SOCKET}:{local_socket}"])
 
 
@@ -384,7 +385,7 @@ def is_same_master(connection: SharedConnection, master_pid: int) -> bool:
 
 
 def serve(options: ServeOptions) -> int:
-    """Open URLs from the devbox until the SSH connection ends."""
+    """Open URLs from the remote host until the SSH connection ends."""
     connection = SharedConnection(options.control_path, options.host)
     master_pid = connection.wait_for_master_pid()
     socket_path = get_state_prefix(options.control_path).with_suffix(f".{os.getpid()}.sock")
@@ -453,7 +454,7 @@ def build_argument_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     for name, summary in (
         ("start", "run serve in the background (for LocalCommand of ssh)"),
-        ("serve", "open URLs from the devbox until the SSH connection ends"),
+        ("serve", "open URLs from the remote host until the SSH connection ends"),
     ):
         local_parser = subparsers.add_parser(name, help=summary)
         local_parser.add_argument("--control-path", required=True, help="ControlPath of the connection")
@@ -472,10 +473,10 @@ def build_argument_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     if Path(sys.argv[0]).name in ("open", "xdg-open"):
-        return open_from_devbox(sys.argv[1:], os.environ)
+        return open_from_remote(sys.argv[1:], os.environ)
     parsed = build_argument_parser().parse_args()
     if parsed.command == "open":
-        return open_from_devbox(parsed.arguments, os.environ)
+        return open_from_remote(parsed.arguments, os.environ)
     options = ServeOptions(
         control_path=parsed.control_path,
         host=parsed.host,

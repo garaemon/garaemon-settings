@@ -1,4 +1,4 @@
-# Plays the devbox in test_ssh_browser_integration.py. Python 3.10 is the
+# Plays the remote host in test_ssh_browser_integration.py. Python 3.10 is the
 # oldest version that ssh_browser.py supports.
 FROM python:3.10-slim-bookworm
 RUN apt-get update \
@@ -8,4 +8,4 @@ RUN apt-get update \
   && useradd --create-home --shell /bin/sh dev \
   && usermod --password '*' dev \
   && useradd --create-home --shell /bin/sh stranger
-CMD ["/usr/sbin/sshd", "-D", "-e", "-f", "/devbox/sshd_config"]
+CMD ["/usr/sbin/sshd", "-D", "-e", "-f", "/remote/sshd_config"]

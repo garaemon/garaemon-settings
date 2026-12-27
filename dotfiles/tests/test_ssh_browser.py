@@ -166,7 +166,7 @@ def test_r10_should_print_url_when_no_real_command_exists(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(ssh_browser, "find_real_command", lambda env: None)
-    exit_code = ssh_browser.open_from_devbox(["https://example.com"], {})
+    exit_code = ssh_browser.open_from_remote(["https://example.com"], {})
     assert exit_code == 127 and "https://example.com" in capsys.readouterr().err
 
 

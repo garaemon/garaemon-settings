@@ -177,28 +177,34 @@ The script skips the install in two cases:
 
 ### Opening URLs from an SSH session (`ssh-browser`)
 
-`ssh-browser` opens a URL from an SSH host (the devbox) in the browser of the
-local machine. Both machines need these dotfiles and Python 3.10 or later. The
-URL travels through the SSH connection that is already open, so no daemon and
-no `sshd_config` change is necessary.
+`ssh-browser` opens a URL from an SSH session in the browser of the local
+machine. This section uses two names:
 
-These combinations are supported:
+- The *local machine* is the one you sit at. It runs `ssh` and the browser.
+- The *remote host* is the one you connect to with `ssh`.
+
+Both need these dotfiles and Python 3.10 or later. The URL travels through the
+SSH connection that is already open, so no daemon and no `sshd_config` change
+is necessary.
+
+These combinations of local machine and remote host are supported:
 
 - From macOS to macOS or Linux.
 - From Linux to Linux.
 
-To enable it for a host, add this block to `~/.ssh/config` on the local
-machine. chezmoi does not manage that file:
+To enable it for a remote host, add this block to `~/.ssh/config` on the local
+machine, and replace `myserver` with the name of the host. chezmoi does not
+manage that file:
 
 ```sshconfig
-Host devbox
+Host myserver
   ControlMaster auto
   ControlPath ~/.ssh/cm-%C
   PermitLocalCommand yes
   LocalCommand ~/.local/bin/ssh-browser start --control-path ~/.ssh/cm-%C --host %n
 ```
 
-Then connect with `ssh devbox` and open a URL there with `$BROWSER`,
+Then connect with `ssh myserver` and open a URL there with `$BROWSER`,
 `xdg-open` (Linux), or `open` (macOS).
 
 The dotfiles install these parts:
@@ -219,9 +225,9 @@ The shim runs the real command in these cases:
 These limits apply:
 
 - `ssh-browser` does not forward ports, so a `localhost` URL opens on the local
-  machine without reaching the server on the devbox.
-- When several machines connect to the same devbox, the latest one opens the
-  URL.
+  machine without reaching the server on the remote host.
+- When several local machines connect to the same remote host, the latest one
+  opens the URL.
 - mosh cannot carry the URL. Keep an `ssh` connection open next to it.
 
 When a URL does not open, read `~/.local/state/ssh-browser/*.log` on the local
