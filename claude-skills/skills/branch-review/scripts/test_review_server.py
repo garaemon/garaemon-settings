@@ -192,6 +192,111 @@ class BuildDraftPayloadTest(unittest.TestCase):
         )
 
 
+def extract_page_theme_constants() -> str:
+    """Return the page's theme constants, so the test runs the map the page uses."""
+    template_text = PAGE_TEMPLATE_PATH.read_text(encoding="utf-8")
+    names = ("THEME_COOKIE_NAME", "HIGHLIGHT_STYLES_BASE", "THEME_HIGHLIGHT_STYLES")
+    constants = []
+    for name in names:
+        match = re.search(rf"  const {name} = .*?;\n", template_text, re.DOTALL)
+        if match is None:
+            raise AssertionError(f"{name} is missing from the page template")
+        constants.append(match.group(0))
+    return "".join(constants)
+
+
+@dataclass(frozen=True)
+class ThemeResult:
+    theme: str
+    attributes: dict[str, str]
+    href: str
+    cookie: str
+
+
+def run_theme_functions(cookie: str, dark: bool) -> ThemeResult:
+    """Return what the page's theme functions do with a cookie and color scheme."""
+    script = (
+        f"const cookie = {json.dumps(cookie)};\n"
+        "const attributes = {};\n"
+        "const link = { href: '' };\n"
+        "const document = {\n"
+        "  cookie: cookie,\n"
+        "  documentElement: {\n"
+        "    setAttribute: (name, value) => { attributes[name] = value; },\n"
+        "    removeAttribute: (name) => { delete attributes[name]; },\n"
+        "  },\n"
+        "};\n"
+        "const findById = (id) => (id === 'highlight-theme' ? link : null);\n"
+        f"const window = {{ matchMedia: () => ({{ matches: {json.dumps(dark)} }}) }};\n"
+        f"{extract_page_theme_constants()}\n"
+        f"{extract_page_function('readTheme')}\n"
+        f"{extract_page_function('saveTheme')}\n"
+        f"{extract_page_function('applyTheme')}\n"
+        "const theme = readTheme();\n"
+        "applyTheme(theme);\n"
+        "saveTheme(theme);\n"
+        "console.log(JSON.stringify({ theme: theme, attributes: attributes, href: link.href, cookie: document.cookie }));\n"
+    )
+    completed = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+    output = json.loads(completed.stdout)
+    return ThemeResult(
+        theme=output["theme"], attributes=output["attributes"],
+        href=output["href"], cookie=output["cookie"],
+    )
+
+
+@unittest.skipUnless(shutil.which("node"), "node runs the page's JavaScript")
+class ThemeTest(unittest.TestCase):
+    def test_should_default_to_the_default_theme_without_a_cookie(self) -> None:
+        result = run_theme_functions("", dark=False)
+
+        self.assertEqual(result.theme, "default")
+        self.assertNotIn("data-theme", result.attributes)
+
+    def test_should_apply_the_theme_named_by_the_cookie(self) -> None:
+        result = run_theme_functions("review-session-theme=github", dark=False)
+
+        self.assertEqual(result.theme, "github")
+        self.assertEqual(result.attributes["data-theme"], "github")
+
+    def test_should_ignore_an_unknown_theme_in_the_cookie(self) -> None:
+        result = run_theme_functions("review-session-theme=unknown", dark=False)
+
+        self.assertEqual(result.theme, "default")
+
+    def test_should_switch_the_highlight_style_with_the_theme_and_mode(self) -> None:
+        light = run_theme_functions("review-session-theme=solarized", dark=False)
+        dark = run_theme_functions("review-session-theme=solarized", dark=True)
+
+        self.assertTrue(light.href.endswith("base16/solarized-light.min.css"))
+        self.assertTrue(dark.href.endswith("base16/solarized-dark.min.css"))
+
+    def test_should_save_the_theme_in_a_cookie_shared_across_ports(self) -> None:
+        result = run_theme_functions("review-session-theme=high-contrast", dark=False)
+
+        self.assertIn("review-session-theme=high-contrast", result.cookie)
+        self.assertIn("path=/", result.cookie)
+
+    def test_should_define_light_and_dark_colors_for_each_theme(self) -> None:
+        page = PAGE_TEMPLATE_PATH.read_text(encoding="utf-8")
+
+        for theme in ("github", "solarized", "high-contrast"):
+            self.assertIn(f':root[data-theme="{theme}"] {{', page)
+            self.assertIn(f'@media (prefers-color-scheme: dark) {{\n  :root[data-theme="{theme}"] {{', page)
+
+    def test_should_use_primer_colors_for_the_github_theme(self) -> None:
+        page = PAGE_TEMPLATE_PATH.read_text(encoding="utf-8")
+
+        for color in ("#ffffff", "#dafbe1", "#ffebe9", "#0969da", "#0d1117", "#2ea04326", "#f851491a", "#4493f8"):
+            self.assertIn(color, page)
+
+    def test_should_use_a_variable_for_the_finding_border(self) -> None:
+        page = PAGE_TEMPLATE_PATH.read_text(encoding="utf-8")
+
+        self.assertNotIn("border-left: 4px solid #d29922", page)
+        self.assertIn("border-left: 4px solid var(--finding-border)", page)
+
+
 class ReadDiffFilesTest(unittest.TestCase):
     def setUp(self) -> None:
         temporary_directory = tempfile.TemporaryDirectory()
@@ -493,6 +598,13 @@ class HttpTest(SessionTestCase):
         page = self.request("/").body
 
         self.assertTrue('id="view-split"' in page and 'id="view-unified"' in page)
+
+    def test_should_offer_the_color_themes(self) -> None:
+        page = self.request("/").body
+
+        self.assertIn('id="theme"', page)
+        for theme in ("default", "github", "solarized", "high-contrast"):
+            self.assertIn(f'<option value="{theme}">', page)
 
     def test_should_serve_the_diff_as_json(self) -> None:
         self.assertEqual(json.loads(self.request("/diff").body), {"files": []})

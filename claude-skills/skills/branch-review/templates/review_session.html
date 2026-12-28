@@ -11,8 +11,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Review session</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/github.min.css">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/github-dark.min.css" media="(prefers-color-scheme: dark)">
+<link id="highlight-theme" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/github.min.css">
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/languages/lisp.min.js"></script>
 <style>
@@ -29,6 +28,12 @@
   --delete: #fbe9e9;
   --finding: #fff8e1;
   --danger: #b3261e;
+  --finding-border: #d29922;
+  --num-bg: transparent;
+  --add-num-bg: var(--add);
+  --delete-num-bg: var(--delete);
+  --add-sign: var(--text-2);
+  --delete-sign: var(--text-2);
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -43,6 +48,126 @@
     --delete: #3a2222;
     --finding: #33301f;
     --danger: #f2b8b5;
+  }
+}
+:root[data-theme="github"] {
+  --surface: #ffffff;
+  --surface-2: #f6f8fa;
+  --text: #1f2328;
+  --text-2: #59636e;
+  --line: #d1d9e0;
+  --accent: #0969da;
+  --accent-text: #ffffff;
+  --add: #dafbe1;
+  --delete: #ffebe9;
+  --finding: #fff8c5;
+  --danger: #d1242f;
+  --finding-border: #9a6700;
+  --num-bg: #ffffff;
+  --add-num-bg: #aceebb;
+  --delete-num-bg: #ffcecb;
+  --add-sign: #1a7f37;
+  --delete-sign: #d1242f;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="github"] {
+    --surface: #0d1117;
+    --surface-2: #151b23;
+    --text: #f0f6fc;
+    --text-2: #9198a1;
+    --line: #3d444d;
+    --accent: #4493f8;
+    --accent-text: #ffffff;
+    --add: #2ea04326;
+    --delete: #f851491a;
+    --finding: #bb800926;
+    --danger: #f85149;
+    --finding-border: #9e6a03;
+    --num-bg: #0d1117;
+    --add-num-bg: #3fb9504d;
+    --delete-num-bg: #f851494d;
+    --add-sign: #3fb950;
+    --delete-sign: #f85149;
+  }
+}
+:root[data-theme="solarized"] {
+  --surface: #fdf6e3;
+  --surface-2: #eee8d5;
+  --text: #657b83;
+  --text-2: #586e75;
+  --line: #93a1a1;
+  --accent: #268bd2;
+  --accent-text: #fdf6e3;
+  --add: #e6efd5;
+  --delete: #f6e0dc;
+  --finding: #f5ecc8;
+  --danger: #dc322f;
+  --finding-border: #b58900;
+  --num-bg: #eee8d5;
+  --add-num-bg: #d5e8c4;
+  --delete-num-bg: #f0cfc9;
+  --add-sign: #859900;
+  --delete-sign: #dc322f;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="solarized"] {
+    --surface: #002b36;
+    --surface-2: #073642;
+    --text: #839496;
+    --text-2: #93a1a1;
+    --line: #586e75;
+    --accent: #268bd2;
+    --accent-text: #002b36;
+    --add: #0e3a2f;
+    --delete: #3b1f1f;
+    --finding: #3a3320;
+    --danger: #dc322f;
+    --finding-border: #b58900;
+    --num-bg: #073642;
+    --add-num-bg: #1f4d3a;
+    --delete-num-bg: #4d2626;
+    --add-sign: #859900;
+    --delete-sign: #dc322f;
+  }
+}
+:root[data-theme="high-contrast"] {
+  --surface: #ffffff;
+  --surface-2: #f0f0f0;
+  --text: #000000;
+  --text-2: #333333;
+  --line: #767676;
+  --accent: #0000ee;
+  --accent-text: #ffffff;
+  --add: #ccffcc;
+  --delete: #ffd6d6;
+  --finding: #ffffcc;
+  --danger: #b00020;
+  --finding-border: #806000;
+  --num-bg: #f0f0f0;
+  --add-num-bg: #a8e6a8;
+  --delete-num-bg: #ffb3b3;
+  --add-sign: #006400;
+  --delete-sign: #b00020;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="high-contrast"] {
+    --surface: #000000;
+    --surface-2: #1a1a1a;
+    --text: #ffffff;
+    --text-2: #d0d0d0;
+    --line: #8a8a8a;
+    --accent: #7cc4ff;
+    --accent-text: #000000;
+    --add: #003300;
+    --delete: #4d0000;
+    --finding: #333300;
+    --danger: #ff8080;
+    --finding-border: #ffd700;
+    --num-bg: #1a1a1a;
+    --add-num-bg: #005500;
+    --delete-num-bg: #7a0000;
+    --add-sign: #66ff66;
+    --delete-sign: #ff8080;
   }
 }
 * { box-sizing: border-box; }
@@ -88,13 +213,15 @@ section.box h2 { margin: 0 0 8px; font-size: 1em; }
 .file-header .delta { color: var(--text-2); font-weight: 400; }
 table.diff { width: 100%; border-collapse: collapse; table-layout: fixed; }
 table.diff td { padding: 0 8px; vertical-align: top; }
-table.diff td.number { width: 52px; color: var(--text-2); text-align: right; user-select: none; }
+table.diff td.number { width: 52px; color: var(--text-2); text-align: right; user-select: none; background: var(--num-bg); }
 table.diff td.number.commentable { cursor: pointer; }
 table.diff td.number.commentable:hover { color: var(--accent); text-decoration: underline; }
 table.diff.split td.code { border-right: 1px solid var(--line); }
 table.diff.split td.code:last-child { border-right: 0; }
 table.diff.split td.add { background: var(--add); }
 table.diff.split td.delete { background: var(--delete); }
+table.diff.split td.number.add { background: var(--add-num-bg); }
+table.diff.split td.number.delete { background: var(--delete-num-bg); }
 table.diff.split td.empty { background: var(--surface-2); }
 #draft-language { padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
 .view-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
@@ -104,10 +231,14 @@ table.diff td.sign { width: 18px; color: var(--text-2); user-select: none; }
 table.diff td.code { white-space: pre-wrap; overflow-wrap: anywhere; }
 tr.add td { background: var(--add); }
 tr.delete td { background: var(--delete); }
+tr.add td.number { background: var(--add-num-bg); }
+tr.delete td.number { background: var(--delete-num-bg); }
+tr.add td.sign { color: var(--add-sign); }
+tr.delete td.sign { color: var(--delete-sign); }
 tr.gap td { padding: 2px 8px; background: var(--surface-2); color: var(--text-2); font-size: 0.85em; }
 tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .card { margin: 0 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
-.card.finding { border-left: 4px solid #d29922; }
+.card.finding { border-left: 4px solid var(--finding-border); }
 .card-head { padding: 8px 12px; background: var(--finding); border-radius: 8px 8px 0 0; font-weight: 600; }
 .card-head .where { display: block; color: var(--text-2); font-size: 0.85em; font-weight: 400; }
 .card-body { padding: 4px 12px; }
@@ -146,6 +277,12 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
 <button type="button" id="view-unified">Unified</button>
 </span>
 <button type="button" class="button" id="send-comments" disabled>Send comments</button>
+<select id="theme" aria-label="Color theme" title="Color theme">
+<option value="default">Theme: Default</option>
+<option value="github">Theme: GitHub</option>
+<option value="solarized">Theme: Solarized</option>
+<option value="high-contrast">Theme: High contrast</option>
+</select>
 <select id="draft-language" aria-label="Language of the review draft" title="Language of the review draft">
 <option value="">Draft: as findings</option>
 <option value="English">Draft: English</option>
@@ -188,6 +325,16 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
   const LESSONS_REQUEST_TEXT = "Propose lessons from my decisions.";
   const LESSONS_NOTICE_MILLISECONDS = 5000;
   const DRAFT_LANGUAGE_STORAGE_KEY = "review-session-draft-language";
+  // A cookie is shared across ports on 127.0.0.1, unlike localStorage, so the
+  // next review session on another port keeps the theme.
+  const THEME_COOKIE_NAME = "review-session-theme";
+  const HIGHLIGHT_STYLES_BASE = "https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/";
+  const THEME_HIGHLIGHT_STYLES = {
+    default: { light: "github.min.css", dark: "github-dark.min.css" },
+    github: { light: "github.min.css", dark: "github-dark.min.css" },
+    solarized: { light: "base16/solarized-light.min.css", dark: "base16/solarized-dark.min.css" },
+    "high-contrast": { light: "a11y-light.min.css", dark: "a11y-dark.min.css" },
+  };
 
   const session = {
     isAlive: true, files: [], state: null, lastStateText: null, pollTimer: null,
@@ -206,6 +353,27 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
       // A browser that blocks storage falls back to the default layout.
       return "split";
     }
+  }
+
+  function readTheme() {
+    const match = document.cookie.match(new RegExp("(?:^|;\\s*)" + THEME_COOKIE_NAME + "=([^;]+)"));
+    const theme = match ? decodeURIComponent(match[1]) : "default";
+    return Object.prototype.hasOwnProperty.call(THEME_HIGHLIGHT_STYLES, theme) ? theme : "default";
+  }
+
+  function saveTheme(theme) {
+    document.cookie = THEME_COOKIE_NAME + "=" + encodeURIComponent(theme) + "; path=/; max-age=31536000; SameSite=Lax";
+  }
+
+  function applyTheme(theme) {
+    if (theme === "default") {
+      document.documentElement.removeAttribute("data-theme");
+    } else {
+      document.documentElement.setAttribute("data-theme", theme);
+    }
+    const styles = THEME_HIGHLIGHT_STYLES[theme] || THEME_HIGHLIGHT_STYLES.default;
+    const isDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    findById("highlight-theme").href = HIGHLIGHT_STYLES_BASE + (isDark ? styles.dark : styles.light);
   }
 
   function readDraftLanguage() {
@@ -1061,6 +1229,21 @@ tr.attached > td { padding: 8px 12px; background: var(--surface); border-top: 1p
   findById("draft-language").addEventListener("change", function (event) {
     saveDraftLanguage(event.target.value);
   });
+  const themeSelect = findById("theme");
+  themeSelect.value = readTheme();
+  applyTheme(themeSelect.value);
+  themeSelect.addEventListener("change", function (event) {
+    saveTheme(event.target.value);
+    applyTheme(event.target.value);
+  });
+  if (window.matchMedia) {
+    const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+    if (darkQuery.addEventListener) {
+      darkQuery.addEventListener("change", function () {
+        applyTheme(themeSelect.value);
+      });
+    }
+  }
   findById("view-split").addEventListener("click", function () {
     setViewMode("split");
   });
