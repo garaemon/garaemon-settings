@@ -89,6 +89,24 @@ The reader cannot judge a solution before knowing the problem.
 - Prefer a clear error over a clever recovery when the case is rare and the
   user can fix the cause. Say what the user sees when the error occurs.
 
+### State model
+
+Add a state model when the design has three or more states and also retries,
+timeouts, or partial failures, or when several machines share a state. Skip it
+for straight-line code.
+
+- Draw the states as a Mermaid `stateDiagram-v2`. Label every transition with
+  its event.
+- List what must never happen, such as "a port stays forwarded without a
+  record". Write each one as a requirement, so that the matrix traces it.
+- List the failures the model includes, such as "the cancel command fails after
+  the record is gone", and the ones it leaves out. A check finds only the
+  failures that somebody wrote down, so ask the user to review this list first.
+- Put the transitions in a pure function, apart from I/O. A test can then
+  explore every reachable state and compare the diagram with the code.
+- Mermaid only draws. It renders an unreachable state without a warning, so a
+  diagram without such a test verifies nothing.
+
 ## Verification
 
 Design the verification together with the feature, not after it:
