@@ -61,6 +61,7 @@ TEST_SUITES = (
     TestSuite(".", UNITTEST_ARGUMENTS),
     TestSuite("claude-skills", ("-m", "unittest", "discover", "-s", "scripts/tests")),
     TestSuite("claude-skills/skills/branch-review", UNITTEST_ARGUMENTS),
+    TestSuite("claude-skills/skills/design-doc", UNITTEST_ARGUMENTS),
     TestSuite("claude-skills/skills/gist-report", UNITTEST_ARGUMENTS),
     TestSuite("claude-skills/skills/review-bot-prs", UNITTEST_ARGUMENTS),
 )

@@ -26,7 +26,8 @@ one raises:
 3. **Idea**: the insight that solves the problem, in a few sentences.
 4. **Behavior**: the scenes from the problem section, replayed with the design.
 5. **Implementation**: what to add or change, then how each part works.
-6. **Verification**: how to check every requirement.
+6. **Verification**: how to check every requirement, with the traceability
+   matrix.
 7. **Limitations**: what the design deliberately leaves unsolved.
 8. **Plan**: how to split the work, and which requirements each part meets.
 
@@ -54,6 +55,22 @@ The reader cannot judge a solution before knowing the problem.
 - Give each one a pass condition that a test can decide, such as a time limit,
   an exit code, or an observable result. Tell the user which numbers you
   chose yourself.
+- Write them as a table with exactly these columns, so that a script can read
+  it. Keep the header, the IDs, and the origin keywords in English. The other
+  text may use any language.
+
+  ```markdown
+  | ID | Requirement | Assumption | Origin |
+  | --- | --- | --- | --- |
+  | R1 | `xdg-open URL` opens the URL on the local machine within 1 s | An SSH connection is open | request |
+  | R2 | A URL that is not `http` or `https` is rejected | The remote host is not trusted | proposed |
+  | R3 | A dropped connection leaves no socket behind | The local machine can disappear | from R1 |
+  ```
+
+- Fill in the origin honestly, because the user reads the last two kinds first:
+  - `request`: the user asked for it.
+  - `from R1`: it follows from R1.
+  - `proposed`: you added it, and the user has to confirm it.
 - Cover the environment the user really works in, such as the operating
   systems, terminal multiplexers, and reconnects. Ask when you do not know it.
 - Cover the whole lifecycle of every resource the design acquires, such as a
@@ -87,6 +104,52 @@ Design the verification together with the feature, not after it:
   document. Record the result, the environment, and what the design changed
   because of it. Label an assumption that nobody has tested.
 
+### Traceability matrix
+
+End the verification section with one row per requirement, so that the reader
+can follow each requirement to the design, the code, and the check:
+
+```markdown
+| ID | Design | Code | Verification | Result |
+| --- | --- | --- | --- | --- |
+| R1 | Shim sends the URL to `serve` | `src/shim.py::open_url` | test: `tests/test_shim.py::test_open` | pass |
+| R2 | `WebUrl` accepts two schemes | `src/web_url.py` | test: `tests/test_web_url.py` | unverified |
+| - | Documents the setup | `README.md` | | |
+```
+
+- **Code**: paths from the repository root in backticks. `path::name` points at
+  a name in the file, and a trailing `/` covers a directory.
+- **Verification**: start with `test`, `analysis`, `inspection`, or `demo`. Use
+  `demo` for what only the user can judge. A `test` names its file in
+  backticks once the test exists.
+- **Result**: `planned`, `pass`, `fail`, or `unverified`. Write `pass` only for
+  a check that ran on the current code. Code that merely exists is
+  `unverified`.
+- **ID `-`**: files that serve no requirement, such as a changelog. Give the
+  reason in the Design column. A long list of these rows means that a
+  requirement is missing.
+
+Find the gaps with the script, which reads a file or standard input (`-`):
+
+```bash
+# Before the design review: requirements without a design or a check.
+python3 ~/.claude/skills/design-doc/scripts/check_traceability.py DESIGN.md
+
+# After the implementation: also dead references, and changed files that no
+# requirement explains. Commit first, because the script reads commits only.
+python3 ~/.claude/skills/design-doc/scripts/check_traceability.py DESIGN.md --base origin/main
+```
+
+- Fix a gap in the design or the code. Never invent a requirement to silence
+  the script. Ask the user whether an unexplained change belongs in the work.
+- The script does not run tests or judge whether a test really covers its
+  requirement. Check both yourself.
+- When a requirement changes, set its row and every row derived from it back to
+  `unverified`, then read those rows again.
+- When the design document stays out of the repository, copy both tables into
+  the pull request description. Requirement numbers in test names lose their
+  meaning without them.
+
 ## Limitations
 
 - Compare every limitation with the requirements. When the two conflict, change
@@ -104,7 +167,8 @@ points:
 - The problem is clear without reading the solution.
 - Every step says which actor performs it.
 - Every term, program, and file is introduced before its first use.
-- Every requirement appears in the verification section and in the plan.
+- Every requirement appears in the traceability matrix and in the plan, and
+  `check_traceability.py` reports no gap.
 - No limitation contradicts a requirement.
 - The document separates what was tested from what is assumed.
 
